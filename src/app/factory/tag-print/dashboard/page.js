@@ -622,11 +622,11 @@ async function openOrder(order) {
 
   let existingTagsQuery = supabase
     .from("printed_tags")
-    .select("tag_id, created_at")
+    .select("tag_id, printed_at")
     .eq("order_id", order.id);
 
   if (currentRunStartedAt) {
-    existingTagsQuery = existingTagsQuery.gte("created_at", currentRunStartedAt);
+    existingTagsQuery = existingTagsQuery.gte("printed_at", currentRunStartedAt);
   }
 
   const { data: existingTags, error: existingTagsError } = await existingTagsQuery;
@@ -1170,7 +1170,7 @@ let printedCountQuery = supabase
   .eq("order_id", selectedOrder.id);
 
 if (activeTagRunStartedAt) {
-  printedCountQuery = printedCountQuery.gte("created_at", activeTagRunStartedAt);
+printedCountQuery = printedCountQuery.gte("printed_at", activeTagRunStartedAt);
 }
 
 const { count: printedCount, error: countError } = await printedCountQuery;
@@ -1179,7 +1179,7 @@ const { count: printedCount, error: countError } = await printedCountQuery;
 
 
 
-
+    
 
 if (countError) {
 

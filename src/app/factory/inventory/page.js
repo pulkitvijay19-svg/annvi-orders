@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import { supabase } from "../../../lib/supabaseClient";
 import { useRequireAuth } from "../../../lib/useRequireAuth";
@@ -19,6 +19,28 @@ const PURPOSES = [
   "Other",
 ];
 
+const EMPTY_FILTERS = { type: "", item: "", batch: "", party: "", kt: "", transaction: "", purpose: "", from: "", to: "" };
+const UNLINKED = "__unlinked__";
+const selectClass = "w-full rounded-xl border border-gray-300 bg-white p-3 text-gray-900";
+const unique = (values) => [...new Set(values.filter(Boolean))].sort((a,b) => String(a).localeCompare(String(b)));
+const indiaDate = (value) => value ? new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Kolkata", year:"numeric", month:"2-digit", day:"2-digit"}).formatToParts(new Date(value)).filter(p => p.type !== "literal").reduce((a,p) => ({...a,[p.type]:p.value}), {}) : null;
+function dateKey(value) { const d = indiaDate(value); return d ? `${d.year}-${d.month}-${d.day}` : ""; }
+function Filter({label, value, onChange, options, all="All"}) {
+  return <label className="block text-xs font-semibold text-gray-600">{label}<select className={selectClass} value={value} onChange={e=>onChange(e.target.value)}><option value="">{all}</option>{options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>;
+}
+const opts = values => unique(values).map(v=>({value:v,label:v}));
+async function readAll(makeQuery) {
+  const rows = []; const seen = new Set();
+  for (let offset=0;;) {
+    const {data,error} = await makeQuery().range(offset,offset+499);
+    if(error) throw error;
+    if(!data?.length) break;
+    for(const row of data) { if(seen.has(row.id)) throw new Error("Inventory changed during loading. Please refresh."); seen.add(row.id); rows.push(row); }
+    offset += data.length;
+  }
+  return rows;
+}
+
 export default function InventoryPage() {
   const { user, loading: authLoading } = useRequireAuth();
 
@@ -36,44 +58,45 @@ export default function InventoryPage() {
   const [remarks, setRemarks] = useState("");
   const [saving, setSaving] = useState(false);
 
-  async function fetchData() {
-    setLoading(true);
-
-    const { data: itemData, error: itemError } = await supabase
-      .from("inventory_items")
-      .select("*")
-      .eq("is_active", true)
-      .order("item_type", { ascending: true })
-      .order("item_name", { ascending: true });
-
-    const { data: txData, error: txError } = await supabase
-      .from("inventory_transactions")
-      .select("*, inventory_items(*)")
-      .order("created_at", { ascending: false });
-
-    if (itemError) {
-      console.error(itemError);
-      alert(itemError.message || "Inventory items fetch failed");
-    }
-
-    if (txError) {
-      console.error(txError);
-      alert(txError.message || "Inventory transactions fetch failed");
-    }
-
-    setItems(itemData || []);
-    setTransactions(txData || []);
-
-    if (!inventoryItemId && itemData?.length > 0) {
-      setInventoryItemId(itemData[0].id);
-    }
-
-    setLoading(false);
-  }
-
-  useEffect(() => {
-    fetchData();
+  const [filters,setFilters] = useState(EMPTY_FILTERS);
+  const [stockType,setStockType] = useState("");
+  const [stockItem,setStockItem] = useState("");
+  const [sort,setSort] = useState("oldest");
+  const [page,setPage] = useState(1);
+  const [loadError,setLoadError] = useState("");
+  const submitLock = useRef(false);
+  const fetchData = useCallback(async () => {
+    setLoading(true); setLoadError("");
+    try {
+      const [itemData,txData] = await Promise.all([
+        readAll(()=>supabase.from("inventory_items").select("*").eq("is_active",true).order("id")),
+        readAll(()=>supabase.rpc("get_inventory_history").order("created_at",{ascending:true,nullsFirst:false}).order("id"))
+      ]);
+      itemData.sort((a,b)=>String(a.item_type).localeCompare(String(b.item_type)) || String(a.item_name).localeCompare(String(b.item_name)));
+      setItems(itemData);
+      setTransactions(txData.map(tx=>({...tx, inventory_items: tx.item_name == null ? null : {id:tx.inventory_item_id,item_type:tx.item_type,item_name:tx.item_name}})));
+      setInventoryItemId(old=>itemData.some(i=>i.id===old)?old:(itemData[0]?.id||""));
+    } catch(error) { setLoadError(error.message || "Inventory load failed"); }
+    finally { setLoading(false); }
   }, []);
+  useEffect(()=>{if(!authLoading && user?.id) fetchData();},[authLoading,user?.id,fetchData]);
+  const allItems = useMemo(()=>Array.from(new Map([...items,...transactions.map(t=>t.inventory_items).filter(Boolean)].map(i=>[i.id,i])).values()),[items,transactions]);
+  const types = opts(allItems.map(i=>i.item_type));
+  const itemOptions = type => allItems.filter(i=>!type||i.item_type===type).map(i=>({value:i.id,label:`${i.item_type} - ${i.item_name}`})).sort((a,b)=>a.label.localeCompare(b.label));
+  const linkedOptions = (id,name,label) => [{value:UNLINKED,label},...Array.from(new Map(transactions.filter(t=>t[id]).map(t=>[t[id],{value:t[id],label:t[name]||t[id]}])).values()).sort((a,b)=>a.label.localeCompare(b.label))];
+  const changeFilter = (key,value)=>{setFilters(old=>({...old,[key]:value,...(key==="type"?{item:""}:{})}));setPage(1);};
+  const filtered = useMemo(()=>{
+    const f=filters;
+    const match=(value,filter)=>!filter || (filter===UNLINKED?!value:value===filter);
+    const rows=transactions.filter(t=>{
+      const day=dateKey(t.created_at);
+      return match(t.item_type,f.type)&&match(t.inventory_item_id,f.item)&&match(t.casting_batch_id,f.batch)&&match(t.party_id,f.party)&&match(t.kt,f.kt)&&match(t.transaction_type,f.transaction)&&match(t.purpose,f.purpose)&&(!f.from||(day&&day>=f.from))&&(!f.to||(day&&day<=f.to));
+    });
+    return sort==="newest"?rows.reverse():rows;
+  },[transactions,filters,sort]);
+  const pageCount=Math.max(1,Math.ceil(filtered.length/50));
+  const currentPage=Math.min(page,pageCount);
+  const visibleTransactions=filtered.slice((currentPage-1)*50,currentPage*50);
 
   const balances = useMemo(() => {
     const map = {};
@@ -114,6 +137,8 @@ export default function InventoryPage() {
     });
   }, [transactions]);
 
+  const visibleBalances = balances.filter(b=>(!stockType||b.item.item_type===stockType)&&(!stockItem||b.item.id===stockItem));
+
   async function handleSubmit(e) {
     e.preventDefault();
 
@@ -132,7 +157,10 @@ export default function InventoryPage() {
       return;
     }
 
+    if (submitLock.current) return;
+    submitLock.current = true;
     setSaving(true);
+    try {
 
     const { error } = await supabase.from("inventory_transactions").insert([
       {
@@ -158,13 +186,14 @@ export default function InventoryPage() {
       setQuantity("");
       setReferenceNo("");
       setRemarks("");
-      fetchData();
+      await fetchData();
     }
 
-    setSaving(false);
+    } catch(error) { alert(error.message || "Stock entry failed; verify history before retrying."); }
+    finally { submitLock.current = false; setSaving(false); }
   }
 
-  if (authLoading || loading) {
+  if (authLoading || !user || loading) {
     return (
       <main className="min-h-screen bg-slate-100 p-6">
         <p className="text-gray-700">Loading inventory...</p>
@@ -172,6 +201,7 @@ export default function InventoryPage() {
     );
   }
 
+  if(loadError) return <main className="p-6"><p role="alert" className="text-red-700">{loadError}</p><p>Inventory totals unavailable until all records load.</p><button className="rounded-xl bg-black text-white p-3" onClick={fetchData}>Retry</button></main>;
   return (
     <main className="min-h-screen overscroll-y-contain bg-slate-100 p-3 pb-24 md:p-6">
       <div className="mx-auto max-w-7xl">
@@ -296,12 +326,16 @@ export default function InventoryPage() {
             Current Stock Balance
           </h2>
 
-          {balances.length === 0 ? (
+          <div className="mb-4 grid gap-3 md:grid-cols-2">
+            <Filter label="Item type" value={stockType} options={types} onChange={v=>{setStockType(v);setStockItem("");}} />
+            <Filter label="Item name" value={stockItem} options={itemOptions(stockType)} onChange={setStockItem}/>
+          </div>
+          {visibleBalances.length === 0 ? (
             <p className="text-gray-600">No stock balance yet.</p>
           ) : (
             <>
               <div className="space-y-3 md:hidden">
-                {balances.map(({ item, kt, weight, quantity }) => (
+                {visibleBalances.map(({ item, kt, weight, quantity }) => (
                   <div
                     key={`${item.id}_${kt}`}
                     className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm"
@@ -349,7 +383,7 @@ export default function InventoryPage() {
                   </thead>
 
                   <tbody>
-                    {balances.map(({ item, kt, weight, quantity }) => (
+                    {visibleBalances.map(({ item, kt, weight, quantity }) => (
                       <tr key={`${item.id}_${kt}`} className="border-b text-sm">
                         <td className="p-3 text-gray-700">
                           {item.item_type}
@@ -377,14 +411,39 @@ export default function InventoryPage() {
 
         <section className="mt-6 rounded-2xl bg-white p-4 shadow-sm md:p-5">
           <h2 className="mb-4 text-lg font-semibold text-gray-900">
-            Recent Transactions
+            Complete Transaction History
           </h2>
 
-          {transactions.length === 0 ? (
-            <p className="text-gray-600">No transactions yet.</p>
+          <div className="mb-4 grid gap-3 md:grid-cols-3">
+            <Filter label="Item type" value={filters.type} options={types} onChange={v=>changeFilter("type",v)}/>
+            <Filter label="Item name" value={filters.item} options={itemOptions(filters.type)} onChange={v=>changeFilter("item",v)}/>
+            <Filter label="Casting batch" value={filters.batch} options={linkedOptions("casting_batch_id","batch_no","Without Batch")} onChange={v=>changeFilter("batch",v)}/>
+            <Filter label="Party name" value={filters.party} options={linkedOptions("party_id","party_name","Without Party")} onChange={v=>changeFilter("party",v)}/>
+            <Filter label="KT" value={filters.kt} options={opts(transactions.map(t=>t.kt))} onChange={v=>changeFilter("kt",v)}/>
+            <Filter label="Transaction type" value={filters.transaction} options={opts(transactions.map(t=>t.transaction_type))} onChange={v=>changeFilter("transaction",v)}/>
+            <Filter label="Purpose" value={filters.purpose} options={opts(transactions.map(t=>t.purpose))} onChange={v=>changeFilter("purpose",v)}/>
+            {[["from","From date"],["to","To date"]].map(([key,label])=><label key={key} className="text-xs font-semibold text-gray-600">{label}<input type="date" className={selectClass} value={filters[key]} onChange={e=>changeFilter(key,e.target.value)}/></label>)}
+            <label className="text-xs font-semibold text-gray-600">Sort<select className={selectClass} value={sort} onChange={e=>{setSort(e.target.value);setPage(1);}}><option value="oldest">Oldest first</option><option value="newest">Newest first</option></select></label>
+            <button
+  className="rounded-xl bg-slate-600 p-3 font-semibold text-white hover:bg-slate-700"
+  onClick={()=>{setFilters(EMPTY_FILTERS);setSort("oldest");setPage(1);}}
+>
+  Reset filters
+</button>
+
+<button
+  className="rounded-xl bg-black p-3 font-semibold text-white hover:bg-gray-800"
+  onClick={fetchData}
+>
+  Refresh inventory
+</button>
+          </div>
+          <p className="mb-3 text-sm text-gray-600">{filtered.length} matching entries / {transactions.length} total · Dates in IST</p>
+          {filtered.length === 0 ? (
+            <p className="text-gray-600">No matching transactions.</p>
           ) : (
             <div className="space-y-3">
-              {transactions.slice(0, 20).map((tx) => (
+              {visibleTransactions.map((tx) => (
                 <div
                   key={tx.id}
                   className="rounded-xl border border-gray-200 p-3 text-sm"
@@ -417,6 +476,8 @@ export default function InventoryPage() {
                     {tx.quantity || 0}
                   </p>
 
+                  <p className="mt-1 text-xs text-gray-600">Date: {tx.created_at ? new Date(tx.created_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}) : "-"}</p>
+                  <p className="mt-1 text-xs text-gray-600">Batch: {tx.batch_no || "-"} · Party: {tx.party_name || "-"} · Order: {tx.order_no || "-"}</p>
                   {tx.remarks && (
                     <p className="mt-1 text-xs text-gray-500">{tx.remarks}</p>
                   )}
@@ -424,6 +485,11 @@ export default function InventoryPage() {
               ))}
             </div>
           )}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+            <button disabled={currentPage<=1} className="rounded-xl border p-3 disabled:opacity-40" onClick={()=>setPage(currentPage-1)}>Previous</button>
+            <span>Page {currentPage} of {pageCount}</span>
+            <button disabled={currentPage>=pageCount} className="rounded-xl border p-3 disabled:opacity-40" onClick={()=>setPage(currentPage+1)}>Next</button>
+          </div>
         </section>
       </div>
 

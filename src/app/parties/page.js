@@ -40,42 +40,7 @@ function Metric({ label, value, hint }) {
 
 export default function PartyMasterPage() {
   const { user, loading: authLoading } = useRequireAuth();
-  useEffect(() => {
-  if (authLoading || !user) return;
-
-  const verifyStaff = async () => {
-    const { data: authData, error: authError } =
-      await supabase.auth.getUser();
-
-    if (authError || !authData?.user) {
-      console.log("ANNVI STAFF ROLE CHECK:", {
-        authenticated: false,
-        error: authError?.message || "Authentication failed",
-      });
-      return;
-    }
-
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("role, is_active")
-      .eq("id", authData.user.id)
-      .single();
-
-    console.log("ANNVI STAFF ROLE CHECK:", {
-      authenticated: true,
-      profile_read_success: !profileError,
-      employee_role: profile?.role ?? null,
-      employee_active: profile?.is_active === true,
-      user_verified:
-        !profileError &&
-        profile?.role === "user" &&
-        profile?.is_active === true,
-      error: profileError?.message || null,
-    });
-  };
-
-  verifyStaff();
-}, [user?.id, authLoading]);
+  
   const [parties, setParties] = useState([]);
   const [orders, setOrders] = useState([]);
   const [sales, setSales] = useState([]);
