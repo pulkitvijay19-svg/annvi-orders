@@ -1,0 +1,136 @@
+/* ANNVI Factory workspace. Scoped chrome only; no changes to process form CSS. */
+.afw-workspace {
+  --afw-header-height:65px;
+  --afw-bg:#f1f5f3;
+  --afw-paper:#fff;
+  --afw-ink:#142b2a;
+  --afw-muted:#536763;
+  --afw-line:#dde5e1;
+  --afw-green:#17634e;
+  --afw-pale:#e9f4ed;
+  min-height:100vh;
+  min-height:100dvh;
+  width:100%;
+  min-width:0;
+  color:#142b2a;
+  background:#f1f5f3;
+  color-scheme:light;
+}
+.afw-auth{min-height:100vh;display:grid;place-items:center;color:#142b2a;background:#f1f5f3;font-family:system-ui,sans-serif;font-size:14px}
+.afw-header,.afw-sidebar,.afw-mobile-wrap {
+  font-family:inherit;
+  color:var(--afw-ink);
+  color-scheme:light;
+}
+.afw-header {
+  height:auto;
+  min-height:65px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  position:sticky;
+  top:0;
+  z-index:35;
+  padding:11px 20px;
+  background:var(--afw-paper);
+  border-bottom:1px solid var(--afw-line);
+}
+.afw-brand,.afw-header-right {display:flex;align-items:center;gap:10px;min-width:0}
+.afw-monogram{display:grid;place-items:center;background:#103b30;color:#fff;flex:0 0 37px;height:37px;border-radius:9px;font-size:15px;font-weight:800;letter-spacing:-.04em}
+.afw-brandtitle{font-size:15px;letter-spacing:.025em;line-height:1.2;font-weight:800;color:var(--afw-ink);white-space:nowrap}
+.afw-brandcaption{font-size:11px;color:var(--afw-muted);line-height:1.4;font-weight:500}
+.afw-header-right{justify-content:flex-end;gap:16px;flex-wrap:wrap}
+.afw-current{text-align:right;display:flex;flex-direction:column;gap:1px;min-width:0}
+.afw-current span{font-size:10px;color:var(--afw-muted);font-weight:600}
+.afw-current strong{font-size:14px;color:var(--afw-green);line-height:1.15}
+.afw-sample{padding:5px 8px;background:#fff7e2;color:#6a4b0e;border:1px solid #ead9ad;border-radius:6px;font-size:11px;display:flex;flex-wrap:wrap;gap:7px;align-items:center;font-weight:700}
+.afw-sample a{color:#6a4b0e;text-decoration:underline}
+.afw-main-link{display:inline-flex;align-items:center;justify-content:center;min-height:37px;border:1px solid #cad8d1;border-radius:6px;background:#fff;padding:7px 12px;color:#17634e;font-size:12px;font-weight:750;white-space:nowrap;text-decoration:none}
+.afw-main-link:hover{background:#e9f4ed;color:#103b30}
+.afw-body{display:grid;grid-template-columns:224px minmax(0,1fr);align-items:start;width:100%;min-width:0}
+.afw-content{min-width:0;width:100%}
+.afw-sidebar{align-self:start;position:sticky;top:var(--afw-header-height);max-height:calc(100vh - var(--afw-header-height));max-height:calc(100dvh - var(--afw-header-height));min-height:calc(100vh - var(--afw-header-height));min-height:calc(100dvh - var(--afw-header-height));overflow:auto;overscroll-behavior:contain;background:var(--afw-paper);border-right:1px solid var(--afw-line);scrollbar-width:thin}
+.afw-nav{padding:7px 8px 12px;min-width:0}
+.afw-navgroup{margin:0}
+.afw-groupname{padding:7px 9px 4px;margin:0;color:var(--afw-muted);font-size:10px;font-weight:750;letter-spacing:.065em;line-height:1.25;text-transform:uppercase}
+.afw-navitem{display:flex;align-items:center;gap:7px;width:100%;min-width:0;min-height:35px;margin:2px 0;padding:6px 9px;background:transparent;border:0;border-radius:7px;color:#314944;font-size:12.5px;font-weight:650;text-align:left;line-height:1.25;text-decoration:none;cursor:pointer}
+.afw-navitem:hover{background:#eef4f0;color:#123e30}
+.afw-navitem.afw-selected,.afw-navitem[aria-current="page"]{background:var(--afw-green);color:white;box-shadow:0 2px 5px #194d2a26}
+.afw-navitem.afw-child{padding-left:16px;font-size:12px}
+.afw-navitem.afw-disabled{opacity:.55;cursor:default}
+.afw-navitem.afw-disabled:hover{background:transparent;color:#314944}
+.afw-navlabel{flex:1;min-width:0;overflow-wrap:anywhere}
+.afw-icon{width:17px;flex:0 0 17px;display:grid;place-items:center;font-size:13px;line-height:1;color:var(--afw-green)}
+.afw-selected .afw-icon{color:#fff}
+.afw-badge{display:inline-grid;place-items:center;min-width:22px;height:20px;padding:1px 5px;border-radius:5px;background:#f0f3f1;color:#61706a;font-size:11px;font-weight:750;font-variant-numeric:tabular-nums;flex:none}
+.afw-badge.afw-waiting{background:var(--afw-pale);color:var(--afw-green)}
+.afw-selected .afw-badge{background:#fff;color:var(--afw-green)}
+.afw-navfoot{border-top:1px solid var(--afw-line);padding:9px 5px 0;margin:9px 5px 0;color:var(--afw-muted);font-size:10px;line-height:1.4}
+.afw-navfoot p{margin:0}
+.afw-refreshrow{display:flex;align-items:center;justify-content:space-between;gap:5px;margin-top:4px}
+.afw-refresh{display:grid;place-items:center;border:1px solid var(--afw-line);border-radius:5px;background:#fff;color:var(--afw-green);font-size:15px;font-weight:700;height:24px;width:26px;cursor:pointer}
+.afw-refresh:disabled{opacity:.5;cursor:default}
+.afw-warning{color:#8a5f16}
+.afw-menu-toggle,.afw-mobile-wrap,.afw-scrim{display:none}
+.afw-navitem:focus-visible,.afw-main-link:focus-visible,.afw-refresh:focus-visible,.afw-menu-toggle:focus-visible,.afw-sample a:focus-visible{outline:2px solid #3caa84;outline-offset:2px}
+@media (min-width:781px) and (max-width:1050px){
+  .afw-body{grid-template-columns:204px minmax(0,1fr)}
+  .afw-navitem{padding:7px 7px;font-size:12px;gap:5px}
+  .afw-navitem.afw-child{padding-left:10px}
+}
+@media (max-width:780px){
+  .afw-header{min-height:55px;padding:9px 10px;gap:8px;flex-wrap:wrap}
+  .afw-monogram{height:31px;flex-basis:31px;font-size:13px}
+  .afw-brand{gap:6px}
+  .afw-brandtitle{font-size:12px}
+  .afw-brandcaption{font-size:10px}
+  .afw-header-right{flex:1 1 100px;gap:7px;justify-content:flex-end}
+  .afw-current{font-size:11px}
+  .afw-main-link{font-size:11px;min-height:35px;padding:6px 8px}
+  .afw-current strong{font-size:12px}
+  .afw-current span{font-size:9px}
+  .afw-body{grid-template-columns:minmax(0,1fr)}
+  .afw-sidebar{display:none}
+  .afw-menu-toggle{display:inline-flex;justify-content:center;align-items:center;min-height:39px;border:1px solid #cbdad2;border-radius:6px;padding:7px 9px;background:#fff;color:#17634e;font-weight:750;font-size:12px;line-height:1.2;cursor:pointer}
+  .afw-mobile-wrap{display:block;position:absolute;top:100%;left:0;width:min(260px,85vw);max-height:calc(100vh - var(--afw-header-height));max-height:calc(100dvh - var(--afw-header-height));overflow:auto;overscroll-behavior:contain;z-index:38;background:#fff;border-right:1px solid var(--afw-line);border-bottom:1px solid var(--afw-line);box-shadow:0 10px 20px #142b2a24;border-radius:0 0 10px 0}
+  .afw-mobile-wrap .afw-navitem{min-height:43px;font-size:14px}
+  .afw-mobile-wrap .afw-navitem.afw-child{font-size:13px}
+  .afw-scrim{display:block;position:fixed;inset:0;background:#10241d50;border:0;z-index:34;cursor:default}
+}
+@media (max-width:380px){
+  .afw-brandcaption{display:none}
+  .afw-brandtitle{font-size:11px}
+  .afw-header-right{gap:6px}
+  .afw-menu-toggle{padding:7px 6px;font-size:11px}
+}
+
+/* Unified Annvi ERP shell, including legacy order and office tools. */
+.afw-brand-link{text-decoration:none;color:inherit}
+.afw-brand-link:focus-visible,.afw-tool-button:focus-visible{outline:2px solid #3caa84;outline-offset:2px}
+.afw-tools{display:flex;gap:7px;align-items:center;flex-shrink:0}
+.afw-tool-button{appearance:none;display:inline-flex;align-items:center;justify-content:center;min-height:32px;border:1px solid #cad8d1;border-radius:6px;background:#fff;padding:7px 10px;color:#17634e;line-height:1.2;font-family:inherit;font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer}
+.afw-tool-button:hover{background:#e9f4ed}
+.afw-tool-button:disabled{cursor:wait;opacity:.6}
+.afw-tool-primary{background:#17634e;color:white;border-color:#17634e}
+.afw-tool-primary:hover{background:#104b3b;color:white}
+.afw-correction{color:#895d24}
+.afw-navgroup{margin:0}
+.afw-navitem{min-height:30px;margin:1px 0;padding:5px 8px;font-size:12px}
+.afw-groupname{padding:7px 8px 3px}
+.afw-tool-dialog{width:min(470px,calc(100% - 30px));max-height:82dvh;overflow:auto;border:1px solid #d9e3dc;border-radius:12px;margin:auto;padding:0;background:white;color:#193b2f;color-scheme:light;box-shadow:0 15px 55px #102c2140}
+.afw-tool-dialog::backdrop{background:#132c236e;backdrop-filter:blur(1px)}
+.afw-tool-dialogbody{padding:18px}
+.afw-modal-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+.afw-modal-head h2{font-size:18px;font-weight:800;margin:0;line-height:1.25}
+.afw-tool-note{font-size:12px;color:#60776a;line-height:1.4;margin:8px 0 12px;overflow-wrap:anywhere}
+.afw-device{border:1px solid #dde7df;border-radius:8px;background:#f7faf8;padding:12px;margin-top:10px}
+.afw-device b{font-size:14px}
+.afw-device-status{font-size:12px;color:#60766b;margin-top:3px}
+.afw-connected{color:#187049;font-weight:700}
+.afw-tool-row{display:flex;align-items:center;gap:7px;margin-top:10px;flex-wrap:wrap}
+.afw-tool-error{background:#fceeed;color:#9d3d35;padding:8px;border-radius:5px;margin:8px 0;font-size:12px;overflow-wrap:anywhere}
+.afw-password-label{display:block;font-size:12px;font-weight:700;margin-top:9px}
+.afw-password-label input{display:block;width:100%;border:1px solid #cbdad1;border-radius:6px;padding:10px;margin-top:5px;background:white;color:#17372a;font:inherit}
+.afw-order-toast{position:fixed;right:18px;top:calc(var(--afw-header-height) + 10px);z-index:51;background:#155a45;color:white;border-radius:9px;box-shadow:0 5px 20px #103b2c30;padding:12px 16px;max-width:min(320px,90vw);font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+@media(max-width:780px){.afw-tools{gap:5px}.afw-tool-button{font-size:11px;min-height:30px;padding:5px 7px}.afw-header-right{flex-wrap:wrap}.afw-current{display:none}.afw-brandcaption{display:none}.afw-mobile-wrap .afw-navitem{min-height:40px;font-size:14px}}

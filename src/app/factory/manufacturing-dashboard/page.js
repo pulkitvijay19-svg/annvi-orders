@@ -1,1494 +1,326 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import {createElement as h,useEffect,useMemo,useRef,useState} from "react";
 import Link from "next/link";
-import { supabase } from "../../../lib/supabaseClient";
+import {supabase} from "../../../lib/supabaseClient";
+import {useRequireAuth} from "../../../lib/useRequireAuth";
+import {KARATS,ALLOYS,STAGE_LABELS,numberOrNull,grams,count,percent,dateLabel,timeLabel,validateDashboard,stockBalance,trackedRows,alertItems,lossRows} from "./dashboardModel";
+import "./manufacturingDashboard.css";
+import {useErpOrders} from "../_components/ErpOrderOverview";
+import {ORDER_LINKS,orderTotals} from "../_components/erpOrdersModel";
+import {useLanguage} from "../../../context/LanguageContext";
 
-const PROCESS_MAP = [
-  { label: "Casting", status: "Casting", href: "/factory/casting", icon: "♨️" },
-  { label: "Magnet", status: "Magnet", href: "/factory/magnet/dashboard", icon: "🧲" },
-  { label: "Bench", status: "Bench", href: "/factory/bench/dashboard", icon: "🛠️" },
-  { label: "Pre Polish", status: "Pre Polish", href: "/factory/pre-polish/dashboard", icon: "✨" },
-  { label: "Final Repair", status: "Final Repair", href: "/factory/final-repair/dashboard", icon: "🔧" },
-  { label: "Stone Setting", status: "Stone Setting", href: "/factory/stone-setting/dashboard", icon: "💎" },
-  { label: "Buff", status: "Buff", href: "/factory/buff/dashboard", icon: "🌀" },
-  { label: "Final QC", status: "Final Inspection QC", href: "/factory/final-qc/dashboard", icon: "✅" },
-  { label: "Rhodium", status: "Rhodium / Plating", href: "/factory/rhodium/dashboard", icon: "⚗️" },
-  { label: "Tag Print", status: "Tag Print", href: "/factory/tag-print/dashboard", icon: "🏷️" },
-];
+const REFRESH_MS=30000;
+const errorMessage=e=>e?.message||"Unable to load the manufacturing dashboard.";
+const initial=(owner=null)=>({owner,snapshot:null,error:"",loading:false});
 
-const KT_RATE = {
-  "9K": 0.38,
-  "9KT": 0.38,
-  "14K": 0.59,
-  "14KT": 0.59,
-  "18K": 0.752,
-  "18KT": 0.752,
-  "20K": 0.84,
-  "20KT": 0.84,
-  "22K": 0.92,
-  "22KT": 0.92,
-  "24K": 0.995,
-  "995": 0.995,
-  "999": 0.999,
-};
-
-function n(v) {
-  return Number(v || 0);
+function useDashboard(userId) {
+  const [state,setState]=useState(()=>initial());
+  const [refreshKey,setRefreshKey]=useState(0);
+  useEffect(()=>{
+    if(!userId){setState(initial());return}
+    let cancelled=false,busy=false;
+    async function load(){
+      if(cancelled||busy)return;
+      busy=true;
+      setState(prev=>({...((prev.owner===userId)?prev:initial(userId)),loading:true}));
+      try{
+        // MD-02 is the sole data source: authenticated, read-only reporting.
+        const {data,error}=await supabase.rpc("get_manufacturing_dashboard_v2");
+        if(error)throw error;
+        const snapshot=validateDashboard(data);
+        if(!cancelled)setState({owner:userId,snapshot,error:"",loading:false});
+      }catch(e){
+        if(!cancelled)setState(prev=>({owner:userId,snapshot:prev.owner===userId?prev.snapshot:null,error:errorMessage(e),loading:false}));
+      }finally{busy=false}
+    }
+    void load();
+    const focus=()=>{if(document.visibilityState!=="hidden")void load()};
+    const interval=setInterval(focus,REFRESH_MS);
+    window.addEventListener("focus",focus);
+    document.addEventListener("visibilitychange",focus);
+    return()=>{cancelled=true;clearInterval(interval);window.removeEventListener("focus",focus);document.removeEventListener("visibilitychange",focus)};
+  },[userId,refreshKey]);
+  const current=state.owner===userId?state:initial(userId);
+  return {...current,refresh:()=>setRefreshKey(k=>k+1)};
 }
 
-function fmt(v, digits = 3) {
-  return n(v).toFixed(digits);
+function Button({children,onClick,disabled=false,className="",title,ariaLabel}) {
+  return h("button",{type:"button",className:"md-button "+className,onClick,disabled,title,"aria-label":ariaLabel},children);
 }
-
-function normKt(kt) {
-  return String(kt || "Unknown").toUpperCase().replace(/\s/g, "");
+function Panel({title,action,children,className=""}) {
+  return h("section",{className:"md-panel "+className},
+    h("div",{className:"md-panelhead"},h("h2",null,title),action||null),
+    children);
 }
-
-function fineFromKt(kt, weight) {
-  return n(weight) * n(KT_RATE[normKt(kt)] || 0);
+function Metric({label,value,unit,title}) {
+  return h("div",{className:"md-panel md-metric",title},
+    h("div",{className:"md-label"},label),
+    h("div",{className:"md-large"},value,unit&&value!=="—"?h("span",{className:"md-unit"}," "+unit):null));
 }
-
-function daysOld(date) {
-  if (!date) return 0;
-  const diff = Date.now() - new Date(date).getTime();
-  return Math.max(0, Math.floor(diff / (1000 * 60 * 60 * 24)));
+function Row({label,value,muted=false,warning=false}) {
+  return h("div",{className:"md-row"},
+    h("span",{className:muted?"md-muted":""},label),
+    h("strong",{className:warning?"md-warntext":""},value));
 }
-
-function groupByKt(rows, weightKey) {
-  return (rows || []).reduce((acc, row) => {
-    const kt = row.kt || "Unknown";
-    acc[kt] = n(acc[kt]) + n(row[weightKey]);
-    return acc;
-  }, {});
+function DetailsButton({label="Details",onClick}) {
+  return h(Button,{className:"md-link",onClick,ariaLabel:label},label+" ›");
 }
-
-function groupByKey(rows, key, weightKey) {
-  return (rows || []).reduce((acc, row) => {
-    const label = row[key] || "Unknown";
-    acc[label] = n(acc[label]) + n(row[weightKey]);
-    return acc;
-  }, {});
+function SmallBadge({children,warning=false}) {
+  return h("span",{className:"md-badge"+(warning?" md-badge-warning":"")},children);
 }
-
-function makeFineMap(weightMap) {
-  return Object.entries(weightMap || {}).reduce((acc, [kt, wt]) => {
-    acc[kt] = fineFromKt(kt, wt);
-    return acc;
-  }, {});
+function DataTable({headers,rows,empty="No records",className=""}) {
+  return h("div",{className:"md-table-scroll "+className},h("table",{className:"md-table"},
+    h("thead",null,h("tr",null,...headers.map((x,i)=>h("th",{key:i,scope:"col",className:x.numeric?"md-r":""},x.label)))),
+    h("tbody",null,rows.length?rows.map(r=>h("tr",{key:r.key},...r.cells.map((x,i)=>h("td",{key:i,className:headers[i]?.numeric?"md-r":""},x)))):h("tr",null,h("td",{colSpan:headers.length,className:"md-empty"},empty)))));
 }
+const head=(label,numeric=false)=>({label,numeric});
+const fixed=(s)=>h("span",{className:"md-clip",title:s||""},s||"—");
+const noData="No recorded values";
 
-function inventoryByType(txns, itemType) {
-  const out = {};
-
-  (txns || []).forEach((t) => {
-    const item = t.inventory_items;
-    if (item?.item_type !== itemType) return;
-
-    const kt = t.kt || "Unknown";
-    const sign = t.transaction_type === "Stock Out" ? -1 : 1;
-    out[kt] = n(out[kt]) + sign * n(t.weight);
+function Tracking({snapshot,query,setQuery,filter,setFilter,tabs}) {
+  const rows=useMemo(()=>trackedRows(snapshot,query,filter),[snapshot,query,filter]);
+  const countBatches=rows.reduce((a,r)=>a+Number(r.member_count),0);
+  const headers=[head("Batch / Order"),head("Party"),head("KT"),head("Pcs",true),head("Wt (g)",true),head("Process"),head("Age")];
+  const body=rows.map(r=>{
+    const age=numberOrNull(r.age_days);
+    return {key:r.row_key,cells:[
+      h("div",{className:"md-track-id"},h("b",{title:r.batch_no||""},r.club?"Club · "+count(r.member_count)+" batches":r.batch_no||"—"),
+        r.club?h("span",{className:"md-muted md-batch-members",title:r.batch_no||""},r.batch_no||"—"):null,
+        h("span",{className:"md-muted",title:r.order_no||""},r.order_no||"—")),
+      fixed(r.party),r.kt||"—",count(r.pieces),grams(r.weight,false),
+      h(SmallBadge,null,STAGE_LABELS[r.status]||r.status||"—"),
+      h("span",{className:age!==null&&age>3?"md-age-stuck":"md-muted"},age===null?"—":age===0?"Today":count(age)+"d")
+    ]};
   });
-
-  return out;
+  return h(Panel,{title:"Production tracking",className:"md-tracking",action:h(SmallBadge,null,count(countBatches)+" batches")},
+    tabs,
+    h("div",{className:"md-filters"},
+      h("input",{type:"search",placeholder:"Batch / order / party",value:query,onChange:e=>setQuery(e.target.value),"aria-label":"Search batch, order or party"}),
+      h("select",{"aria-label":"Filter orders",value:filter,onChange:e=>setFilter(e.target.value)},
+        h("option",{value:"all"},"All batches"),h("option",{value:"stuck"},"Stuck > 3 days"),h("option",{value:"priority"},"Priority"))),
+    h(DataTable,{headers,rows:body,empty:"No matching active batches.",className:"md-track-table"}));
 }
 
-function goldStock(txns, text) {
-  return (txns || []).reduce((sum, t) => {
-    const name = String(t.inventory_items?.item_name || "").toLowerCase();
-    if (!name.includes(String(text).toLowerCase())) return sum;
-
-    const sign = t.transaction_type === "Stock Out" ? -1 : 1;
-    return sum + sign * n(t.weight);
-  }, 0);
+function TrackingTabs({value,onChange}) {
+  return h("div",{className:"md-track-tabs",role:"group","aria-label":"Order tracking view"},
+    ...[["batches","Production batches"],["recent","Recent production orders"]].map(([k,label])=>
+      h("button",{key:k,type:"button",className:value===k?"md-tab-active":"","aria-pressed":value===k,onClick:()=>onChange(k)},label)));
 }
 
-function sumObj(obj) {
-  return Object.values(obj || {}).reduce((s, v) => s + n(v), 0);
+function OrderSummary({orders}) {
+  const {t}=useLanguage();
+  return h("div",{className:"md-order-summary","aria-label":"Production order summary"},
+    ...ORDER_LINKS.map(([key,label,url])=>h(Link,{key,href:url,
+      className:"md-order-stat"+((key==="delayed"||key==="urgent")&&Number(orders?.stats?.[key])>0?" md-order-warning":""),
+      title:key==="total"?"Total production orders":t(label)},h("span",null,key==="total"?"Production orders":t(label)),h("b",null,count(orders?.stats?.[key])))));
 }
 
+function RecentOrders({orders,tabs}) {
+  const {t}=useLanguage();
+  const rows=(orders?.orders||[]).slice(0,8).map(o=>{
+    const totals=orderTotals(o);
+    return {key:o.id,cells:[
+      h("b",null,o.order_no||"—"),
+      h("div",{className:"md-track-id"},h("b",{title:o.customer_name||""},o.customer_name||"—"),
+        h("span",{className:"md-muted"},o.customer_mobile||"")),
+      o.delivery_date||"—",count(totals.pieces),grams(totals.weight,false),
+      h(SmallBadge,{warning:["urgent","super urgent"].includes(String(o.priority||"").toLowerCase())},o.priority||"—"),
+      h(SmallBadge,null,o.status||"—"),
+      h(Link,{className:"md-view-order",href:"/orders/"+encodeURIComponent(o.id)},"View")
+    ]};
+  });
+  return h(Panel,{title:"Production tracking",className:"md-tracking",action:h(Link,{className:"md-link",href:"/orders"},t("view_all")+" ›")},
+    tabs,h(DataTable,{headers:[head(t("order_no")),head(t("customer")),head(t("delivery")),head(t("pieces"),true),head("Wt (g)",true),head(t("priority")),head(t("status")),head(t("action"))],
+      rows,empty:!orders?.orders?(orders?.error?"Order data unavailable.":"Loading orders…"):"No recent production orders.",className:"md-track-table"}));
+}
+
+function Inventory({snapshot,onDetails}) {
+  const rows=KARATS.map(kt=>{
+    const gold=stockBalance(snapshot,"Gold",kt),cad=kt==="24KT"?null:stockBalance(snapshot,"Cadmium",kt);
+    return {key:kt,cells:[h("b",null,kt==="24KT"?"24KT · 995":kt),
+      h("b",{className:gold!==null&&gold<0?"md-warntext":"md-green"},grams(gold,false)),
+      h("span",{className:cad!==null&&cad<0?"md-warntext":""},grams(cad,false))]};
+  });
+  return h(Panel,{title:"Inventory",className:"md-inventory",action:h(DetailsButton,{label:"Alloy & stones",onClick:onDetails})},
+    h(DataTable,{headers:[head("Karat"),head("Gold (g)",true),head("Cadmium (g)",true)],rows}),
+    h("div",{className:"md-note"+(!snapshot.integrity.stock_valid?" md-warntext":"")},snapshot.integrity.stock_valid?"Casting scrap included in karat gold.":"Stock pool validation failed. Balances unavailable."));
+}
+
+const currentBag=s=>s?.buff?.active_count===1||Number(s?.buff?.active_count)===1?s.buff.bag:null;
+function Production({snapshot,onDetails}) {
+  const p=snapshot.production;
+  return h(Panel,{title:"Production",action:h(DetailsButton,{label:"Details",onClick:onDetails})},
+    h(Row,{label:"Completed today",value:count(p.today_completed)}),
+    h(Row,{label:"Production orders this month",value:count(p.month_orders)}),
+    h(Row,{label:"Completed this month",value:count(p.month_completed)}),
+    h(Row,{label:"Tag printed weight",value:grams(p.month_tag_gross_weight)}));
+}
+function Materials({snapshot,onDetails}) {
+  const m=snapshot.material;
+  return h(Panel,{title:"Ghis & challan",action:h(DetailsButton,{label:"Details",onClick:onDetails})},
+    h(Row,{label:"Ghis",value:grams(m.ghis_weight)}),
+    h(Row,{label:"Stone setting challan",value:grams(m.chillan_weight)}),
+    h("div",{className:"md-highlight"},h("span",null,"Recorded weight"),h("strong",null,grams(m.recorded_weight))));
+}
+function Buff({snapshot,onDetails}) {
+  const b=snapshot.buff, bag=currentBag(snapshot), noBag=Number(b.active_count)===0;
+  return h(Panel,{title:"Buff recovery",action:h(DetailsButton,{label:"Details",onClick:onDetails})},
+    h(Row,{label:"Active bag",value:bag?.bag_no||(noBag?"Not installed":"Review bags"),warning:!bag}),
+    h(Row,{label:"Expected fine",value:grams(bag?.expected_fine_gold)}),
+    h(Row,{label:"Recovered fine",value:grams(bag?.recovered_fine_gold)}),
+    h(Row,{label:"Recovery %",value:percent(bag?.recovery_percent)}));
+}
+function Electro({snapshot,onDetails}) {
+  const e=snapshot.electro;
+  return h(Panel,{title:"Electro recovery",action:h(DetailsButton,{label:"Details",onClick:onDetails})},
+    h(Row,{label:"Expected fine",value: snapshot.integrity.formulas_valid?grams(e.expected_fine_gold):"—"}),
+    h(Row,{label:"Recovered fine",value:grams(e.recovered_fine_gold)}),
+    h(Row,{label:"Pending records",value:count(e.pending_records)}),
+    h(Row,{label:"Recovery %",value:snapshot.integrity.formulas_valid?percent(e.recovery_percent):"—"}));
+}
+function Loss({snapshot,onDetails}) {
+  const loss=snapshot.loss;
+  return h("section",{className:"md-panel md-lossstrip"},
+    h("h2",null,"Manufacturing loss"),
+    ...[["Casting loss",loss.casting_loss,true],["Buff / 2C loss",loss.buff_loss,false],["Electro loss",loss.electro_loss,false]].map(([label,value,warning])=>
+      h("div",{className:"md-lossvalue",key:label},h("div",{className:"md-label"},label),h("b",{className:warning?"md-lossnum":""},grams(value)))),
+    h(Button,{onClick:onDetails},"Full breakdown ›"));
+}
+function Alerts({snapshot,onDetails}) {
+  const alerts=alertItems(snapshot),items=alerts.filter(a=>a.active);
+  const parts=[];
+  if(Number(snapshot.alerts.stuck_batches)>0)parts.push(count(snapshot.alerts.stuck_batches)+" stuck "+(Number(snapshot.alerts.stuck_batches)===1?"batch":"batches"));
+  if(Number(snapshot.alerts.negative_stock_pools)>0)parts.push(count(snapshot.alerts.negative_stock_pools)+" negative stock pools");
+  if(Number(snapshot.buff.active_count)===0)parts.push("No active Buff Bag installed");
+  else if(Number(snapshot.buff.active_count)>1)parts.push("Multiple active Buff Bags");
+  if(Number(snapshot.buff.pending_records)>0)parts.push(count(snapshot.buff.pending_records)+" pending Buff recovery records");
+  if(Number(snapshot.electro.pending_records)>0)parts.push(count(snapshot.electro.pending_records)+" pending Electro recovery records");
+  if(snapshot.alerts.buff_recovery_below_80)parts.push("Buff recovery below 80%");
+  if(!snapshot.integrity.wip_valid||!snapshot.integrity.stock_valid||!snapshot.integrity.formulas_valid)parts.push("Data validation needs review");
+  return h("div",{className:"md-alert"+(items.length?" md-alert-warn":"")},
+    h("span",null,h("b",null,items.length?"Attention: ":"Factory status: "),parts.length?parts.join(" · "):"No alerts"),
+    h(Button,{className:"md-alert-button",onClick:onDetails},"View alerts"+(items.length?" ("+items.length+")":"")));
+}
+const listRows=(entries,render)=>entries.map((x,i)=>h(Row,{key:i,...render(x)}));
+
+function DetailContent({name,snapshot}) {
+  const s=snapshot, p=s.production,b=s.buff,bag=currentBag(s),el=s.electro,l=s.loss,m=s.material;
+  if(name==="inventory")return h("div",null,
+    ...ALLOYS.map(kt=>h(Row,{key:kt,label:"Alloy · "+kt,value:grams(stockBalance(s,"Alloy",kt))})),
+    h(Row,{label:"Stones · common stock",value:grams(stockBalance(s,"Stones","Common"))}),
+    h(Link,{className:"md-route",href:"/factory/inventory-v2"},"Open inventory ›"));
+  if(name==="production")return h("div",null,
+    h(Row,{label:"Production orders completed today",value:count(p.today_completed)}),
+    h(Row,{label:"Production orders created this month",value:count(p.month_orders)}),
+    h(Row,{label:"Production orders completed this month",value:count(p.month_completed)}),
+    h(Row,{label:"Closed Tag Print batches this month",value:count(p.month_tag_runs)}),
+    h(Row,{label:"Final tag gross weight this month",value:grams(p.month_tag_gross_weight)}),
+    h(Row,{label:"Active batches",value:count(s.metrics.active_batches)}),
+    h(Row,{label:"Current handoff weight",value:s.integrity.wip_valid?grams(s.metrics.wip_weight):"—"}),
+    h("p",{className:"md-detailnote"},"Completion counts use the V2 Tag Print completion audit, in India time. Final gross weight comes from closed Tag Print runs. No per-order average is calculated from clubbed batch weight."));
+  if(name==="ghis")return h("div",null,
+    h(Row,{label:"Ghis — recorded",value:grams(m.ghis_weight)}),
+    h(Row,{label:"Stone setting challan — recorded",value:grams(m.chillan_weight)}),
+    h(Row,{label:"Recorded material weight",value:grams(m.recorded_weight)}),
+    h("h3",null,"Karat-wise ghis"),
+    h(DataTable,{headers:[head("Karat"),head("Recorded (g)",true),head("Pending (g)",true)],rows:m.ghis_by_kt.map((r,i)=>({key:i,cells:[r.kt||"—",grams(r.weight,false),grams(r.pending_weight,false)]})),empty:noData}),
+    h("p",{className:"md-detailnote"},"Recorded ghis and challan are material weights, not current fine gold inventory. Pending ghis is shown separately."));
+  if(name==="buff")return h("div",null,
+    h(Row,{label:"Active bag",value:bag?.bag_no||(Number(b.active_count)===0?"Not installed":"Review active bags")}),
+    h(Row,{label:"Installed date",value:dateLabel(bag?.installed_date)}),
+    h(Row,{label:"Expected fine",value:grams(bag?.expected_fine_gold)}),
+    h(Row,{label:"Recovered fine",value:grams(bag?.recovered_fine_gold)}),
+    h(Row,{label:"Recovery rate",value:percent(bag?.recovery_percent)}),
+    h(Row,{label:"All pending Buff recovery records",value:count(b.pending_records)}),
+    h("h3",null,"Active bag · party / group recovery"),
+    h(DataTable,{headers:[head("Party / group"),head("Loss (g)",true),head("Expected fine (g)",true)],rows:b.party_groups.map((r,i)=>({key:i,cells:[r.party||"—",grams(r.loss_weight,false),grams(r.expected_fine_gold,false)]})),empty:noData}),
+    h("p",{className:"md-detailnote"},"Combined-party losses remain grouped. No extra purity conversion is applied to posted expected fine."),
+    h(Link,{className:"md-route",href:"/factory/buff-bag"},"Open Buff Bag ›"));
+  if(name==="electro")return h("div",null,
+    h(Row,{label:"Total recorded electro loss",value:grams(el.total_loss)}),
+    h(Row,{label:"Expected fine",value:s.integrity.formulas_valid?grams(el.expected_fine_gold):"—"}),
+    h(Row,{label:"Recovered fine",value:grams(el.recovered_fine_gold)}),
+    h(Row,{label:"Pending recovery records",value:count(el.pending_records)}),
+    h(Row,{label:"Recovery rate",value:s.integrity.formulas_valid?percent(el.recovery_percent):"—"}),
+    h("h3",null,"Karat-wise electro records"),
+    h(DataTable,{headers:[head("Karat"),head("Loss (g)",true),head("Expected fine (g)",true)],rows:el.by_kt.map((r,i)=>({key:i,cells:[r.kt||"—",grams(r.weight,false),s.integrity.formulas_valid?grams(r.expected_fine_gold,false):"—"]})),empty:noData}),
+    h("p",{className:"md-detailnote"},"Expected values use the active recovery karat master. Recovery is shown only when measurement exists."));
+  if(name==="loss")return h("div",null,
+    h(Row,{label:"Net casting loss",value:grams(l.casting_loss)}),
+    h(Row,{label:"Recorded Buff / 2C loss",value:grams(l.buff_loss)}),
+    h(Row,{label:"Recorded electro loss",value:grams(l.electro_loss)}),
+    h(Row,{label:"Recorded ghis",value:grams(m.ghis_weight)}),
+    h("h3",null,"Karat-wise breakdown (grams)"),
+    h(DataTable,{headers:[head("KT"),head("Casting",true),head("Buff / 2C",true),head("Electro",true),head("Ghis",true)],
+      rows:lossRows(s).map((r,i)=>({key:i,cells:[r.kt||"—",grams(r.casting_loss,false),grams(r.buff_loss,false),grams(r.electro_loss,false),grams(r.ghis,false)]})),empty:noData}),
+    h("h3",null,"Process-wise breakdown"),
+    h(DataTable,{headers:[head("Type"),head("Process"),head("Weight (g)",true)],rows:l.by_process.map((r,i)=>({key:i,cells:[r.type,r.process,grams(r.weight,false)]})),empty:noData}),
+    h("p",{className:"md-detailnote"},"Signed casting adjustments and weight gains are preserved. Recoverable losses are not treated as permanent casting loss."));
+  if(name==="alerts")return h("div",null,...listRows(alertItems(s),a=>({label:a.label,value:a.value,warning:a.active})));
+  return null;
+}
+const TITLES={inventory:"Alloy & stones stock",production:"Production summary",ghis:"Ghis & stone setting challan",buff:"Buff recovery details",electro:"Electro polishing recovery",loss:"Manufacturing loss breakdown",alerts:"Factory alerts"};
+
+function DetailsDialog({detail,onClose,snapshot}) {
+  const dialog=useRef(null);
+  useEffect(()=>{
+    const el=dialog.current;
+    if(!el)return;
+    if(detail&&!el.open)el.showModal();
+    else if(!detail&&el.open)el.close();
+  },[detail]);
+  return h("dialog",{ref:dialog,className:"md-dialog","aria-labelledby":"md-dialog-title",
+      onCancel:e=>{e.preventDefault();onClose()},onClose,onClick:e=>{if(e.target===e.currentTarget)onClose()}},
+    detail?h("div",{className:"md-dialogbody"},
+      h("div",{className:"md-dialoghead"},h("h2",{id:"md-dialog-title"},TITLES[detail]||"Details"),
+        h(Button,{onClick:onClose,ariaLabel:"Close details"},"Close ×")),
+      h(DetailContent,{name:detail,snapshot})):null);
+}
 export default function ManufacturingDashboardPage() {
-  const [loading, setLoading] = useState(true);
-  const [errorText, setErrorText] = useState("");
-
-  const [batches, setBatches] = useState([]);
-  const [orders, setOrders] = useState([]);
-  const [buffLoss, setBuffLoss] = useState([]);
-  const [electroLoss, setElectroLoss] = useState([]);
- const [castingLoss, setCastingLoss] = useState([]);
-const [ghis, setGhis] = useState([]);
-const [stoneSettingResults, setStoneSettingResults] = useState([]);
-const [rhodiumResults, setRhodiumResults] = useState([]);
-  const [buffBag, setBuffBag] = useState(null);
-  const [inventoryItems, setInventoryItems] = useState([]);
-  const [inventoryTxns, setInventoryTxns] = useState([]);
-
-  async function safe(label, query, single = false) {
-    const res = await query;
-
-    if (res.error) {
-      console.warn(label, res.error.message);
-      return single ? null : [];
-    }
-
-    return res.data || (single ? null : []);
-  }
-
-  async function fetchDashboard() {
-    setLoading(true);
-    setErrorText("");
-
-    try {
-const [
-  batchesData,
-  ordersData,
-  buffLossData,
-  electroLossData,
-  castingLossData,
-  ghisData,
-  stoneSettingData,
-  rhodiumData,
-  buffBagData,
-  itemsData,
-  txnsData,
-] = await Promise.all([
-        safe(
-          "batches",
-          supabase
-            .from("casting_batches")
-            .select(`
-              *,
-              casting_batch_items(*, orders(order_no, customer_name, status, delivery_date, created_at))
-            `)
-            .order("updated_at", { ascending: false })
-        ),
-
-        safe(
-          "orders",
-          supabase
-            .from("orders")
-            .select("*, order_items(id, quantity, approx_weight, category)")
-            .order("created_at", { ascending: false })
-        ),
-
-        safe(
-          "buff_loss_records",
-          supabase
-            .from("buff_loss_records")
-            .select("*")
-            .order("created_at", { ascending: false })
-        ),
-
-        safe(
-          "electro_polish_loss_records",
-          supabase
-            .from("electro_polish_loss_records")
-            .select("*")
-            .order("created_at", { ascending: false })
-        ),
-
-        safe(
-          "casting_loss_records",
-          supabase
-            .from("casting_loss_records")
-            .select("*")
-            .order("created_at", { ascending: false })
-        ),
-
-        safe(
-          "ghis_records",
-          supabase
-            .from("ghis_records")
-            .select("*")
-            .order("created_at", { ascending: false })
-        ),
-
-        safe(
-  "stone_setting_results",
-  supabase
-    .from("stone_setting_results")
-    .select(`
-      id,
-      casting_batch_id,
-      stone_challan_weight,
-      stone_setting_loss,
-      created_at
-    `)
-    .order("created_at", { ascending: false })
-),
-
-safe(
-  "rhodium_results",
-  supabase
-    .from("rhodium_results")
-    .select(`
-      id,
-      casting_batch_id,
-      received_weight,
-      received_pieces,
-      created_at
-    `)
-    .order("created_at", { ascending: false })
-),
-
-        safe(
-          "buff_bags",
-          supabase
-            .from("buff_bags")
-            .select("*")
-            .eq("status", "Active")
-            .order("installed_date", { ascending: false })
-            .limit(1)
-            .maybeSingle(),
-          true
-        ),
-
-        safe(
-          "inventory_items",
-          supabase.from("inventory_items").select("*")
-        ),
-
-        safe(
-          "inventory_transactions",
-          supabase
-            .from("inventory_transactions")
-            .select("*, inventory_items(*)")
-            .order("created_at", { ascending: false })
-        ),
-      ]);
-
-      setBatches(batchesData);
-      setOrders(ordersData);
-      setBuffLoss(buffLossData);
-      setElectroLoss(electroLossData);
-      setCastingLoss(castingLossData);
-      setGhis(ghisData);
-      setStoneSettingResults(stoneSettingData);
-      setRhodiumResults(rhodiumData);
-      setBuffBag(buffBagData);
-      setInventoryItems(itemsData);
-      setInventoryTxns(txnsData);
-    } catch (err) {
-      setErrorText(err.message || "Dashboard load error");
-    }
-
-    setLoading(false);
-  }
-
-  useEffect(() => {
-    fetchDashboard();
-  }, []);
-
-const activeBatches = useMemo(() => {
-  return batches.filter((b) => {
-    const batchCompleted = [
-      "Completed",
-      "COMPLETED",
-      "Sale",
-      "Delivered",
-      "DELIVERED",
-      "Cancelled",
-      "CANCELLED",
-    ].includes(b.status);
-
-    if (batchCompleted) {
-      return false;
-    }
-
-    const linkedOrders =
-      b.casting_batch_items
-        ?.map((item) => item.orders)
-        .filter(Boolean) || [];
-
-    const allOrdersCompleted =
-      linkedOrders.length > 0 &&
-      linkedOrders.every((order) =>
-        [
-          "COMPLETED",
-          "Completed",
-          "DELIVERED",
-          "Delivered",
-        ].includes(order.status)
-      );
-
-    return !allOrdersCompleted;
-  });
-}, [batches]);
-
-  const processCounts = useMemo(() => {
-    const obj = {};
-
-    PROCESS_MAP.forEach((p) => {
-      obj[p.label] = batches.filter((b) => b.status === p.status).length;
-    });
-
-    return obj;
-  }, [batches]);
-
-  const orderRows = useMemo(() => {
-    return activeBatches.slice(0, 8).map((b) => {
-      const firstItem = b.casting_batch_items?.[0];
-      const order = firstItem?.orders;
-
-      return {
-        id: b.id,
-        batchNo: b.batch_no || "-",
-        orderNo: order?.order_no || "-",
-        party: order?.customer_name || "-",
-        kt: b.kt || "-",
-        pieces: n(b.current_pieces || b.good_pieces),
-        weight: n(b.current_weight || b.received_weight),
-        process: b.status || "-",
-        age: daysOld(b.updated_at || b.created_at),
-      };
-    });
-  }, [activeBatches]);
-
-  const allLossRows = [
-    ...buffLoss.map((r) => ({
-      ...r,
-      source: String(r.remarks || "").includes("2C") ? "Pre Polish" : "Buff",
-    })),
-    ...electroLoss.map((r) => ({ ...r, source: "Electro Polish" })),
-    ...castingLoss.map((r) => ({ ...r, source: "Casting" })),
-  ];
-
-  const lossByKt = groupByKt(allLossRows, "loss_weight");
-  const lossFineByKt = makeFineMap(lossByKt);
-  const lossByProcess = groupByKey(allLossRows, "source", "loss_weight");
-
-  const ghisByKt = groupByKt(ghis, "ghis_weight");
-  const ghisFineByKt = makeFineMap(ghisByKt);
-
-  const stoneChallanTotal = stoneSettingResults.reduce(
-  (sum, row) =>
-    sum + n(row.stone_challan_weight),
-  0
-);
-
-  const scrapByKt = inventoryByType(inventoryTxns, "Scrap");
-  const findingsByKt = inventoryByType(inventoryTxns, "Finding");
-  const goldStockByKt = inventoryByType(inventoryTxns, "Gold");
-
-const gold995 = goldStock(
-  inventoryTxns,
-  "Gold Fine"
-);
-
-  const totalActivePieces = activeBatches.reduce(
-    (s, b) => s + n(b.current_pieces || b.good_pieces),
-    0
-  );
-
-  const totalActiveWeight = activeBatches.reduce(
-    (s, b) => s + n(b.current_weight || b.received_weight),
-    0
-  );
-
- const now = new Date();
-
-const startOfToday = new Date(
-  now.getFullYear(),
-  now.getMonth(),
-  now.getDate()
-);
-
-const startOfTomorrow = new Date(
-  now.getFullYear(),
-  now.getMonth(),
-  now.getDate() + 1
-);
-
-const startOfMonth = new Date(
-  now.getFullYear(),
-  now.getMonth(),
-  1
-);
-
-const startOfNextMonth = new Date(
-  now.getFullYear(),
-  now.getMonth() + 1,
-  1
-);
-
-const isCompletedStatus = (status) =>
-  [
-    "COMPLETED",
-    "Completed",
-    "completed",
-    "DELIVERED",
-    "Delivered",
-    "delivered",
-  ].includes(String(status || ""));
-
-const completedOrders = orders.filter((o) =>
-  isCompletedStatus(o.status)
-).length;
-
-const completedToday = orders.filter((o) => {
-  if (!isCompletedStatus(o.status)) return false;
-
-  const completedDate = new Date(
-    o.updated_at || o.created_at
-  );
-
-  return (
-    completedDate >= startOfToday &&
-    completedDate < startOfTomorrow
-  );
-});
-
-const monthOrders = orders.filter((o) => {
-  const created = new Date(o.created_at);
-
-  return (
-    created >= startOfMonth &&
-    created < startOfNextMonth
-  );
-});
-
-const todayCompletedCount =
-  completedToday.length;
-
-const monthOrderIds = new Set(
-  monthOrders.map((order) => order.id)
-);
-
-const monthBatchIds = new Set(
-  batches
-    .filter((batch) =>
-      (batch.casting_batch_items || []).some(
-        (item) =>
-          monthOrderIds.has(item.order_id)
-      )
-    )
-    .map((batch) => batch.id)
-);
-
-const monthRhodiumRows = rhodiumResults.filter(
-  (row) =>
-    monthBatchIds.has(row.casting_batch_id)
-);
-
-const monthTotalOrderWeight =
-  monthRhodiumRows.reduce(
-    (sum, row) =>
-      sum + n(row.received_weight),
-    0
-  );
-
-const monthCompletedOrders =
-  monthOrders.filter((order) =>
-    isCompletedStatus(order.status)
-  ).length;
-
-const monthAverageOrderWeight =
-  monthCompletedOrders > 0
-    ? monthTotalOrderWeight /
-      monthCompletedOrders
-    : 0;
-
-  const buffExpected = n(buffBag?.expected_fine_gold);
-  const buffRecovered = n(buffBag?.recovered_fine_gold);
-
-  const recoveryPercent =
-    buffExpected > 0 ? (buffRecovered / buffExpected) * 100 : 0;
-
-  const electroExpected = electroLoss.reduce(
-  (sum, row) =>
-    sum + fineFromKt(row.kt, row.loss_weight),
-  0
-);
-
-const electroRecovered = electroLoss.reduce(
-  (sum, row) =>
-    sum +
-    n(
-      row.recovered_fine_gold ??
-        row.recovered_weight ??
-        0
-    ),
-  0
-);
-
-const electroRecoveryPercent =
-  electroExpected > 0
-    ? (electroRecovered / electroExpected) * 100
-    : 0;  
-
-  const totalRecoverable =
-  sumObj(ghisByKt) +
-  stoneChallanTotal;
-
-  const totalLossWeight = sumObj(lossByKt);
-  const totalLossFine = sumObj(lossFineByKt);
-
-  const negativeStockCount = [
-    ...Object.values(scrapByKt),
-    ...Object.values(findingsByKt),
-    ...Object.values(goldStockByKt),
-  ].filter((v) => n(v) < 0).length;
-
-  const alerts = [
-    {
-      text: "Orders stuck more than 3 days",
-      count: orderRows.filter((o) => o.age > 3).length,
-      danger: orderRows.some((o) => o.age > 3),
-    },
-    {
-      text: "Negative stock items",
-      count: negativeStockCount,
-      danger: negativeStockCount > 0,
-    },
-    {
-      text: "No active buff bag",
-      count: buffBag ? 0 : 1,
-      danger: !buffBag,
-    },
-    {
-      text: "Recovery below 80%",
-      count: recoveryPercent > 0 && recoveryPercent < 80 ? 1 : 0,
-      danger: recoveryPercent > 0 && recoveryPercent < 80,
-    },
-    {
-      text: "Pending buff recovery",
-      count: buffLoss.filter((x) => x.recovery_status === "Pending").length,
-      danger: buffLoss.some((x) => x.recovery_status === "Pending"),
-    },
-  ];
-
-  if (loading) {
-    return (
-      <main className="grid min-h-screen place-items-center bg-[#07111f] text-white">
-        Loading Manufacturing Dashboard...
-      </main>
-    );
-  }
-    return (
-    <main className="min-h-screen bg-[#06111f] text-slate-100">
-      <div className="flex">
-        <Sidebar />
-
-        <div className="min-w-0 flex-1 p-3">
-          <Topbar onRefresh={fetchDashboard} />
-
-          {errorText && (
-            <div className="mb-3 rounded-xl border border-red-500 bg-red-500/10 p-3 text-sm text-red-300">
-              {errorText}
-            </div>
-          )}
-
-          <div className="grid gap-2">
-            <div className="grid gap-2 xl:grid-cols-[1fr_260px]">
-              <Section number="1" title="Factory Live Status">
-                <div className="grid gap-2 xl:grid-cols-[1fr_1.2fr]">
-                  <div className="grid gap-2 md:grid-cols-3">
-                    <MetricCard
-                      label="Total Active Orders"
-                      value={activeBatches.length}
-                      sub="Live WIP batches"
-                    />
-
-                    <MetricCard
-                      label="Total Active Pieces"
-                      value={totalActivePieces}
-                      sub="Across factory"
-                    />
-
-                    <MetricCard
-                      label="Total Active Weight"
-                      value={`${fmt(totalActiveWeight)} g`}
-                      sub="Current WIP weight"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="mb-2 text-xs font-black uppercase text-slate-300">
-                      Process wise WIP
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-                      {PROCESS_MAP.map((p) => (
-                        <ProcessBox
-                          key={p.label}
-                          process={p}
-                          count={processCounts[p.label] || 0}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </Section>
-
-              <QuickActions />
-            </div>
-
-            <div className="grid gap-2 xl:grid-cols-[1.2fr_0.9fr]">
-              <Section number="2" title="Order Tracking">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap gap-2">
-                    <Pill>All Orders ({orders.length})</Pill>
-                    <Pill>
-                      Stuck Orders (
-                      {orderRows.filter((o) => o.age > 3).length})
-                    </Pill>
-                    <Pill>Priority Orders (0)</Pill>
-                  </div>
-
-                  <div className="rounded-lg border border-slate-700 bg-[#091627] px-3 py-2 text-xs text-slate-400">
-                    Search Order...
-                  </div>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[760px] text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-700 text-left text-slate-400">
-                        <th className="p-2">Batch No</th>
-                        <th className="p-2">Order No</th>
-                        <th className="p-2">Party Name</th>
-                        <th className="p-2">Karat</th>
-                        <th className="p-2">Qty</th>
-                        <th className="p-2">Weight</th>
-                        <th className="p-2">Current Process</th>
-                        <th className="p-2">Since / Age</th>
-                        <th className="p-2">Status</th>
-                      </tr>
-                    </thead>
-
-                    <tbody>
-                      {orderRows.length === 0 ? (
-                        <tr>
-                          <td colSpan={9} className="p-3 text-slate-400">
-                            No active orders.
-                          </td>
-                        </tr>
-                      ) : (
-                        orderRows.map((o) => (
-                          <tr
-                            key={o.id}
-                            className="border-b border-slate-800"
-                          >
-                            <td className="p-2 font-bold text-white">
-                              {o.batchNo}
-                            </td>
-                            <td className="p-2">{o.orderNo}</td>
-                            <td className="p-2">{o.party}</td>
-                            <td className="p-2">
-                              <KtBadge kt={o.kt} />
-                            </td>
-                            <td className="p-2">{o.pieces}</td>
-                            <td className="p-2">{fmt(o.weight)}</td>
-                            <td className="p-2">
-                              <ProcessBadge>{o.process}</ProcessBadge>
-                            </td>
-                            <td
-                              className={`p-2 ${
-                                o.age > 3
-                                  ? "font-black text-red-400"
-                                  : ""
-                              }`}
-                            >
-                              {o.age} Days
-                            </td>
-                            <td className="p-2">
-                              <StatusBadge danger={o.age > 3}>
-                                {o.age > 3 ? "Stuck" : "In Progress"}
-                              </StatusBadge>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </Section>
-
-              <Section number="3" title="Gold Position">
-                <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-4">
-                  <InfoPanel title="Scrap Gold (Loss)">
-                    <KaratRows data={scrapByKt} />
-                  </InfoPanel>
-
-                  <InfoPanel title="Ghis (Karat Wise Total)">
-                    <KaratRows data={ghisByKt} />
-                  </InfoPanel>
-
-                  <InfoPanel title="Findings Stock">
-                    <KaratRows data={findingsByKt} />
-                  </InfoPanel>
-
-                  <InfoPanel title="Stone Setting Challan">
-  <Line
-    label="Recoverable Challan"
-    value={`${fmt(stoneChallanTotal)} g`}
-    highlight
-  />
-</InfoPanel>
-                </div>
-
-                <div className="mt-2 grid gap-2 md:grid-cols-[1fr_1fr]">
-                  <InfoPanel title="Pure Gold Stock">
-  <Line
-    label="995 Gold"
-    value={`${fmt(gold995)} g`}
-  />
-</InfoPanel>
-                  <div className="rounded-xl border border-yellow-500 bg-yellow-500/10 p-3">
-                    <p className="text-xs font-black uppercase text-yellow-300">
-                      Total Recoverable Gold
-                    </p>
-
-                    <div className="mt-2 flex items-center justify-between">
-                      <p className="text-3xl font-black text-yellow-300">
-                        {fmt(totalRecoverable)} g
-                      </p>
-
-                      <span className="text-4xl">🟨</span>
-                    </div>
-                  </div>
-                </div>
-              </Section>
-            </div>
-
-            <div className="grid gap-2 xl:grid-cols-[1.15fr_0.85fr]">
-              <Section number="4" title="Buff Recovery Dashboard">
-                <div className="grid gap-2 md:grid-cols-[1fr_1fr_1.4fr]">
-                  <InfoPanel title="Active Buff Bag">
-                    <Line
-                      label="Bag No."
-                      value={buffBag?.bag_no || "-"}
-                      highlight
-                    />
-
-                    <Line
-                      label="Installed Date"
-                      value={buffBag?.installed_date || "-"}
-                    />
-
-                    <Line
-                      label="Expected Fine"
-                      value={`${fmt(buffExpected)} g`}
-                    />
-
-                    <Line
-                      label="Recovered Fine"
-                      value={`${fmt(buffRecovered)} g`}
-                    />
-
-                    <Line
-                      label="Recovery %"
-                      value={`${recoveryPercent.toFixed(2)}%`}
-                      green
-                    />
-
-                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-green-500"
-                        style={{
-                          width: `${Math.min(100, recoveryPercent)}%`,
-                        }}
-                      />
-                    </div>
-                  </InfoPanel>
-
-                  <InfoPanel title="Recovery Summary">
-                    <div className="grid place-items-center">
-                      <Donut percent={recoveryPercent} />
-                    </div>
-                  </InfoPanel>
-
-                  <InfoPanel title="Party Wise (Loss → Expected Fine)">
-                    <table className="w-full text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-700 text-slate-400">
-                          <th className="py-2 text-left">Party</th>
-                          <th className="py-2 text-right">Loss</th>
-                          <th className="py-2 text-right">Expected Fine</th>
-                        </tr>
-                      </thead>
-
-                      <tbody>
-                        {buffLoss.slice(0, 5).map((r) => (
-                          <tr
-                            key={r.id}
-                            className="border-b border-slate-800"
-                          >
-                            <td className="py-2">
-                              {r.party_name || r.batch_no || "-"}
-                            </td>
-                            <td className="py-2 text-right">
-                              {fmt(r.loss_weight)}
-                            </td>
-                            <td className="py-2 text-right">
-                              {fmt(r.expected_fine_gold)}
-                            </td>
-                          </tr>
-                        ))}
-
-                        {buffLoss.length === 0 && (
-                          <tr>
-                            <td
-                              colSpan={3}
-                              className="py-2 text-slate-400"
-                            >
-                              No data
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </InfoPanel>
-                </div>
-              </Section>
-
-              <Section
-  number="5"
-  title="Electro Polishing Recovery Dashboard"
->
-  <div className="grid gap-2 md:grid-cols-[1fr_1fr_1.4fr]">
-
-    <InfoPanel title="Electro Recovery">
-      <Line
-        label="Total Electro Loss"
-        value={`${fmt(
-          electroLoss.reduce(
-            (sum, row) =>
-              sum + n(row.loss_weight),
-            0
-          )
-        )} g`}
-      />
-
-      <Line
-        label="Expected Fine"
-        value={`${fmt(electroExpected)} g`}
-      />
-
-      <Line
-        label="Recovered Fine"
-        value={`${fmt(electroRecovered)} g`}
-      />
-
-      <Line
-        label="Recovery %"
-        value={`${electroRecoveryPercent.toFixed(
-          2
-        )}%`}
-        green
-      />
-
-      <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-800">
-        <div
-          className="h-full rounded-full bg-green-500"
-          style={{
-            width: `${Math.min(
-              100,
-              electroRecoveryPercent
-            )}%`,
-          }}
-        />
-      </div>
-    </InfoPanel>
-
-    <InfoPanel title="Recovery Summary">
-      <div className="grid place-items-center">
-        <Donut
-          percent={electroRecoveryPercent}
-        />
-      </div>
-    </InfoPanel>
-
-    <InfoPanel title="Karat Wise Electro Loss">
-      {Object.keys(
-        groupByKt(
-          electroLoss,
-          "loss_weight"
-        )
-      ).length === 0 ? (
-        <Line
-          label="No Data"
-          value="0.000 g"
-        />
-      ) : (
-        <KaratRows
-          data={groupByKt(
-            electroLoss,
-            "loss_weight"
-          )}
-        />
-      )}
-
-      <div className="mt-3 border-t border-slate-700 pt-2">
-        <Line
-          label="Pending Recovery"
-          value={
-            electroLoss.filter(
-              (row) =>
-                row.recovery_status === "Pending"
-            ).length
-          }
-          highlight
-        />
-      </div>
-    </InfoPanel>
-
-  </div>
-</Section>
-
-              <Section number="6" title="Loss Dashboard">
-                <div className="grid gap-2 md:grid-cols-3">
-                  <InfoPanel title="Karat Wise Loss">
-                    <KaratRows data={lossByKt} total />
-                  </InfoPanel>
-
-                  <InfoPanel title="Process Wise Loss">
-                    <KaratRows data={lossByProcess} total />
-                  </InfoPanel>
-
-                  <InfoPanel title="Loss Type Wise">
-                    <Line
-                      label="Ghis"
-                      value={`${fmt(sumObj(ghisByKt))} g`}
-                    />
-
-                    <Line
-                      label="Buff / 2C"
-                      value={`${fmt(
-                        sumObj(
-                          groupByKey(
-                            buffLoss,
-                            "recovery_status",
-                            "loss_weight"
-                          )
-                        )
-                      )} g`}
-                    />
-
-                    <Line
-                      label="Electro"
-                      value={`${fmt(
-                        sumObj(
-                          groupByKey(
-                            electroLoss,
-                            "recovery_status",
-                            "loss_weight"
-                          )
-                        )
-                      )} g`}
-                    />
-
-                    <Line
-                      label="Casting"
-                      value={`${fmt(
-                        sumObj(
-                          groupByKey(
-                            castingLoss,
-                            "recovery_status",
-                            "loss_weight"
-                          )
-                        )
-                      )} g`}
-                    />
-
-                    <Line
-                      label="Total Fine"
-                      value={`${fmt(totalLossFine)} g`}
-                      highlight
-                    />
-                  </InfoPanel>
-                </div>
-              </Section>
-            </div>
-
-            <div className="grid gap-2 xl:grid-cols-[1fr_0.75fr_0.75fr]">
-              <Section number="7" title="Inventory Dashboard">
-                <div className="grid gap-2 md:grid-cols-3">
-                  <InfoPanel title="Gold Stock (Karat Wise)">
-                    <KaratRows data={goldStockByKt} />
-                  </InfoPanel>
-
-                  <InfoPanel title="Findings">
-                    <Line
-                      label="Available"
-                      value={`${fmt(sumObj(findingsByKt))} g`}
-                    />
-                    <Line
-                      label="KT Groups"
-                      value={Object.keys(findingsByKt).length}
-                    />
-                    <Line
-                      label="Items"
-                      value={
-                        inventoryItems.filter(
-                          (i) => i.item_type === "Finding"
-                        ).length
-                      }
-                    />
-                  </InfoPanel>
-
-                  <InfoPanel title="Scrap Inventory">
-                    <KaratRows data={scrapByKt} />
-                  </InfoPanel>
-                </div>
-              </Section>
-
-              <Section number="8" title="Production Summary">
-                <div className="grid gap-2">
-                  <InfoPanel title="Today">
-                    <Line
-  label="Orders Completed"
-  value={todayCompletedCount}
-/>
-                    <Line
-                      label="Live Batches"
-                      value={activeBatches.length}
-                    />
-                    <Line
-                      label="Live Weight"
-                      value={`${fmt(totalActiveWeight)} g`}
-                    />
-                  </InfoPanel>
-
-                  <InfoPanel title="This Month">
-  <Line
-    label="Total Orders"
-    value={monthOrders.length}
-  />
-
-  <Line
-    label="Completed Orders"
-    value={
-      monthOrders.filter((order) =>
-        isCompletedStatus(order.status)
-      ).length
-    }
-  />
-
-  <Line
-    label="Total Order Weight"
-    value={`${fmt(monthTotalOrderWeight)} g`}
-  />
-
-  <Line
-    label="Average Order Weight"
-    value={`${fmt(monthAverageOrderWeight)} g`}
-  />
-</InfoPanel>
-
-                  <InfoPanel title="Average Production Time">
-                    <Line label="Casting → Tag Print" value="-" />
-                    <Line label="Tag Print → Sale" value="-" />
-                  </InfoPanel>
-                </div>
-              </Section>
-
-              <Section number="9" title="Alerts">
-                <div className="space-y-2">
-                  {alerts.map((a) => (
-                    <div
-                      key={a.text}
-                      className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs ${
-                        a.danger
-                          ? "border-red-500/30 bg-red-500/10 text-red-300"
-                          : "border-green-500/30 bg-green-500/10 text-green-300"
-                      }`}
-                    >
-                      <span>{a.text}</span>
-                      <b className="rounded bg-black/30 px-2 py-1">
-                        {a.count}
-                      </b>
-                    </div>
-                  ))}
-                </div>
-
-                <Link
-                  href="/factory"
-                  className="mt-3 block rounded-lg border border-slate-700 py-2 text-center text-xs text-slate-300"
-                >
-                  View All Alerts →
-                </Link>
-              </Section>
-            </div>
-
-            <div className="grid gap-2 md:grid-cols-4 xl:grid-cols-8">
-              <BottomStat label="Total Orders" value={orders.length} />
-              <BottomStat
-                label="Completed Orders"
-                value={completedOrders}
-              />
-              <BottomStat
-                label="Live Orders"
-                value={activeBatches.length}
-              />
-              <BottomStat
-                label="Gold in Factory"
-                value={`${fmt(totalRecoverable)} g`}
-                gold
-              />
-              <BottomStat
-                label="Total Loss"
-                value={`${fmt(totalLossWeight)} g`}
-                red
-              />
-              <BottomStat
-                label="Loss Fine"
-                value={`${fmt(totalLossFine)} g`}
-                red
-              />
-              <BottomStat
-                label="Buff Recovery"
-                value={`${recoveryPercent.toFixed(2)}%`}
-                green
-              />
-
-              <Link
-                href="/factory"
-                className="grid place-items-center rounded-xl border border-purple-500/50 bg-purple-600/40 p-3 text-sm font-bold text-white"
-              >
-                View Reports
-              </Link>
-            </div>
-          </div>
-        </div>
-      </div>
-    </main>
-  );
-}
-function Sidebar() {
-  return (
-    <aside className="hidden min-h-screen w-60 shrink-0 border-r border-slate-800 bg-[#081424] p-3 lg:block">
-      <div className="mb-5 flex items-center gap-2 text-lg font-black text-white">
-        <span>♻️</span> Annvi ERP
-      </div>
-
-      <SideLink href="/dashboard" label="Dashboard" active />
-      <SideLink href="/orders" label="Orders" arrow />
-
-      <SideTitle>Manufacturing</SideTitle>
-      {PROCESS_MAP.map((p) => (
-        <SideLink key={p.label} href={p.href} label={p.label} />
-      ))}
-
-      <SideTitle>Inventory</SideTitle>
-      <SideLink href="/factory/inventory" label="Gold Stock" />
-      <SideLink href="/factory/inventory" label="Findings" />
-      <SideLink href="/factory/inventory" label="Scrap Gold" />
-      <SideLink href="/factory/buff-bag" label="Buff Bag" />
-
-      <SideTitle>Reports</SideTitle>
-      <SideLink
-        href="/factory/manufacturing-dashboard"
-        label="Loss Report"
-      />
-      <SideLink
-        href="/factory/manufacturing-dashboard"
-        label="Production Report"
-      />
-      <SideLink href="/factory/buff-bag" label="Recovery Report" />
-
-      <SideTitle>Masters</SideTitle>
-      <SideLink href="/catalog/upload" label="Karat Master" />
-      <SideLink href="/catalog/upload" label="Loss Type Master" />
-      <SideLink href="/parties" label="Party Master" />
-      <SideLink href="/profiles" label="Users" />
-
-      <div className="mt-6 rounded-lg border border-slate-800 px-3 py-2 text-xs text-slate-400">
-        « Collapse
-      </div>
-    </aside>
-  );
-}
-
-function Topbar({ onRefresh }) {
-  return (
-    <header className="mb-2 flex flex-col gap-2 border-b border-yellow-500/40 pb-3 md:flex-row md:items-center md:justify-between">
-      <div>
-        <h1 className="text-xl font-black text-white">
-          ✨ Manufacturing Dashboard
-        </h1>
-        <p className="text-xs text-slate-400">
-          Real-time factory overview & analytics
-        </p>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300">
-          Date: Today
-        </div>
-
-        <button className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300">
-          Filter
-        </button>
-
-        <button
-          onClick={onRefresh}
-          className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300"
-        >
-          Refresh
-        </button>
-
-        <div className="flex items-center gap-2 rounded-lg px-2 py-1">
-          <div className="grid h-8 w-8 place-items-center rounded-full bg-emerald-400 text-black">
-            P
-          </div>
-
-          <div>
-            <p className="text-xs font-bold text-white">Pulkit Vijay</p>
-            <p className="text-[10px] text-slate-400">Admin</p>
-          </div>
-        </div>
-      </div>
-    </header>
-  );
-}
-
-function QuickActions() {
-  const actions = [
-    ["New Order", "/orders/add"],
-    ["Manufacturing Entry", "/factory"],
-    ["Loss Entry", "/factory/manufacturing-dashboard"],
-    ["Buff Recovery Entry", "/factory/buff-bag"],
-    ["Stock Adjustment", "/factory/inventory"],
-  ];
-
-  return (
-    <Section number="" title="Quick Actions">
-      <div className="space-y-2">
-        {actions.map(([label, href]) => (
-          <Link
-            key={label}
-            href={href}
-            className="flex items-center gap-2 rounded-lg px-2 py-2 text-xs hover:bg-slate-800"
-          >
-            <span className="grid h-6 w-6 place-items-center rounded bg-purple-600 text-white">
-              +
-            </span>
-            {label}
-          </Link>
-        ))}
-      </div>
-    </Section>
-  );
-}
-
-function Section({ number, title, children }) {
-  return (
-    <section className="rounded-xl border border-yellow-500/45 bg-[#0b1628] p-3 shadow-[0_0_20px_rgba(234,179,8,0.05)]">
-      <h2 className="mb-3 text-xs font-black uppercase tracking-wide text-white">
-        {number ? (
-          <span className="mr-2 rounded bg-yellow-400 px-2 py-1 text-black">
-            {number}
-          </span>
-        ) : null}
-        {title}
-      </h2>
-
-      {children}
-    </section>
-  );
-}
-
-function MetricCard({ label, value, sub }) {
-  return (
-    <div className="rounded-xl border border-slate-700 bg-[#0d1a2c] p-4">
-      <p className="text-xs text-slate-400">{label}</p>
-      <p className="mt-3 text-3xl font-black text-white">{value}</p>
-      <p className="mt-3 text-xs text-green-400">↑ {sub}</p>
-    </div>
-  );
-}
-
-function ProcessBox({ process, count }) {
-  const active = count > 0;
-
-  return (
-    <Link
-      href={process.href}
-      className={`rounded-lg border p-2 text-xs transition hover:-translate-y-0.5 ${
-        active
-          ? "border-yellow-500 bg-yellow-500/20 text-yellow-100"
-          : "border-slate-700 bg-[#0e1c30] text-slate-300"
-      }`}
-    >
-      <div className="flex items-center gap-1 font-bold">
-        <span>{process.icon}</span> {process.label}
-      </div>
-
-      <p className="mt-1 text-lg font-black">{count}</p>
-      <p>Orders</p>
-    </Link>
-  );
-}
-
-function InfoPanel({ title, children }) {
-  return (
-    <div className="rounded-xl border border-slate-700 bg-[#0d1a2c] p-3">
-      <h3 className="mb-3 text-xs font-black uppercase text-slate-300">
-        {title}
-      </h3>
-
-      <div className="space-y-2">{children}</div>
-    </div>
-  );
-}
-
-function Line({ label, value, highlight, green }) {
-  return (
-    <div className="flex items-center justify-between gap-3 text-xs">
-      <span
-        className={
-          highlight
-            ? "text-yellow-300"
-            : green
-            ? "text-green-400"
-            : "text-slate-300"
-        }
-      >
-        {label}
-      </span>
-
-      <b
-        className={
-          highlight
-            ? "text-yellow-300"
-            : green
-            ? "text-green-400"
-            : "text-white"
-        }
-      >
-        {value}
-      </b>
-    </div>
-  );
-}
-
-function KaratRows({ data, total }) {
-  const rows = Object.entries(data || {});
-
-  if (rows.length === 0) {
-    return <Line label="No Data" value="0.000 g" />;
-  }
-
-  return (
-    <>
-      {rows.map(([kt, wt]) => (
-        <Line key={kt} label={kt} value={`${fmt(wt)} g`} />
-      ))}
-
-      {total && (
-        <div className="border-t border-slate-700 pt-2">
-          <Line label="Total" value={`${fmt(sumObj(data))} g`} highlight />
-        </div>
-      )}
-    </>
-  );
-}
-
-function Donut({ percent }) {
-  const safe = Math.max(0, Math.min(100, n(percent)));
-
-  return (
-    <div className="grid place-items-center">
-      <div
-        className="grid h-28 w-28 place-items-center rounded-full"
-        style={{
-          background: `conic-gradient(#22c55e ${safe}%, #1e293b 0)`,
-        }}
-      >
-        <div className="grid h-16 w-16 place-items-center rounded-full bg-[#0d1a2c] text-center">
-          <div>
-            <p className="text-sm font-black text-white">
-              {safe.toFixed(2)}%
-            </p>
-            <p className="text-[10px] text-slate-400">Recover</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function Pill({ children }) {
-  return (
-    <span className="rounded-lg border border-slate-700 bg-[#0a1728] px-3 py-2 text-xs text-slate-300">
-      {children}
-    </span>
-  );
-}
-
-function KtBadge({ kt }) {
-  return (
-    <span className="rounded bg-blue-600 px-2 py-1 text-[10px] font-black text-white">
-      {kt}
-    </span>
-  );
-}
-
-function ProcessBadge({ children }) {
-  return (
-    <span className="rounded bg-purple-600 px-2 py-1 text-[10px] font-black text-white">
-      {children}
-    </span>
-  );
-}
-
-function StatusBadge({ children, danger }) {
-  return (
-    <span
-      className={`rounded px-2 py-1 text-[10px] font-black ${
-        danger
-          ? "bg-red-600/40 text-red-200"
-          : "bg-green-600/40 text-green-200"
-      }`}
-    >
-      {children}
-    </span>
-  );
-}
-
-function BottomStat({ label, value, gold, red, green }) {
-  return (
-    <div className="rounded-lg border border-slate-700 bg-[#0d1a2c] p-3">
-      <p className="text-xs text-slate-400">{label}</p>
-
-      <p
-        className={`mt-1 text-lg font-black ${
-          gold
-            ? "text-yellow-300"
-            : red
-            ? "text-red-400"
-            : green
-            ? "text-green-400"
-            : "text-white"
-        }`}
-      >
-        {value}
-      </p>
-    </div>
-  );
-}
-
-function SideTitle({ children }) {
-  return (
-    <p className="mt-5 px-2 text-[10px] font-bold uppercase tracking-wide text-slate-500">
-      {children}
-    </p>
-  );
-}
-
-function SideLink({ href, label, active, arrow }) {
-  return (
-    <Link
-      href={href}
-      className={`mt-1 flex items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold ${
-        active
-          ? "bg-purple-600 text-white"
-          : "text-slate-300 hover:bg-slate-800"
-      }`}
-    >
-      <span>{label}</span>
-      {arrow ? <span>›</span> : null}
-    </Link>
-  );
+  const {user,loading:authLoading}=useRequireAuth();
+  const userId=authLoading?null:user?.id||null;
+  const {snapshot,error,loading,refresh}=useDashboard(userId);
+  const orders=useErpOrders();
+  const [trackingTab,setTrackingTab]=useState("batches");
+  const [query,setQuery]=useState("");
+  const [filter,setFilter]=useState("all");
+  const [detail,setDetail]=useState(null);
+  useEffect(()=>{setDetail(null);setQuery("");setFilter("all");setTrackingTab("batches")},[userId]);
+  if(authLoading||!userId)return h("main",{className:"md-root"},h("p",{role:"status"},"Checking login…"));
+
+  const header=h("header",{className:"md-heading"},
+    h("div",null,h("h1",null,"Dashboard")),
+    h("div",{className:"md-head-actions"},h("span",{className:"md-last-updated",role:"status"},
+      loading?"Refreshing…":error&&snapshot?"Last successful read "+timeLabel(snapshot.as_of):snapshot?"Updated "+timeLabel(snapshot.as_of):""),
+      h(Button,{onClick:()=>{refresh();orders?.refresh()},disabled:loading||!!orders?.loading},"Refresh")));
+  if(!snapshot) return h("main",{className:"md-root"},header,
+    h("section",{className:"md-panel md-load","role":error?"alert":"status"},
+      error?h("div",null,h("b",null,"Dashboard data unavailable"),h("p",null,error),h(Button,{onClick:refresh,disabled:loading},"Retry")):"Loading manufacturing dashboard…"));
+
+  const s=snapshot, v=s.integrity, m=s.metrics;
+  const open=name=>()=>setDetail(name);
+  const partial=Number(m.partial_tag_confirmed)>0;
+  const tabs=h(TrackingTabs,{value:trackingTab,onChange:setTrackingTab});
+  return h("main",{className:"md-root"},header,
+    error?h("div",{className:"md-alert md-alert-error",role:"alert"},h("span",null,h("b",null,"Refresh failed — showing last successful read. "),error),h(Button,{onClick:refresh,disabled:loading},"Retry")):null,
+    h("div",{className:"md-metrics"},
+      h(Metric,{label:"Active production orders",value:count(m.active_orders),title:"Unique non-terminal orders linked to active casting batches. Tree Planning queue is separate."}),
+      h(Metric,{label:"Active batches",value:count(m.active_batches),title:"Includes individual members of combined Magnet batches."}),
+      h(Metric,{label:"Pieces in production",value:v.wip_valid?count(m.wip_pieces):"—",title:"Latest reported batch handoff quantities, including pending Final Repair and measured club totals once."}),
+      h(Metric,{label:"WIP weight",value:v.wip_valid?grams(m.wip_weight,false):"—",unit:"g",title:"Latest measured handoff weight; may include stones and partial Tag Print batches until final close."}),
+      h(Metric,{label:"Ready for sale",value:count(m.ready_for_sale),unit:"pcs",title:"Current finished inventory with IN_STOCK status."})),
+    h(OrderSummary,{orders}),
+    orders?.error?h("div",{className:"md-alert md-alert-error",role:"alert"},
+      h("span",null,h("b",null,orders.orders?"Order data may be stale. ":"Order data unavailable. "),orders.error),
+      h(Button,{onClick:orders.refresh,disabled:orders.loading},"Retry")):null,
+    h(Alerts,{snapshot:s,onDetails:open("alerts")}),
+    partial?h("div",{className:"md-note md-partial"},count(m.partial_tag_confirmed)+" confirmed tags from open batches may already be in finished stock. WIP uses measured batch handoffs, not an exclusive physical stock balance."):null,
+    h("div",{className:"md-middle"},
+      (trackingTab==="batches"?h(Tracking,{snapshot:s,query,setQuery,filter,setFilter,tabs}):h(RecentOrders,{orders,tabs})),h(Inventory,{snapshot:s,onDetails:open("inventory")})),
+    h("div",{className:"md-bottom"},
+      h(Production,{snapshot:s,onDetails:open("production")}),h(Materials,{snapshot:s,onDetails:open("ghis")}),
+      h(Buff,{snapshot:s,onDetails:open("buff")}),h(Electro,{snapshot:s,onDetails:open("electro")})),
+    h(Loss,{snapshot:s,onDetails:open("loss")}),
+    h(DetailsDialog,{detail,onClose:()=>setDetail(null),snapshot:s}));
 }

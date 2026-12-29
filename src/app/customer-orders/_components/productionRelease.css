@@ -1,0 +1,24 @@
+/* PR-V1-02: scoped detail-page controls, preserving CO-V1-02A styles. */
+.co-page .pr-sectionhead{margin-bottom:9px}
+.co-page .pr-panel .co-table-wrap{max-height:55vh}
+.co-page .pr-table.pr-editable{min-width:840px}
+.co-page .pr-inputcell{width:116px;min-width:106px;text-align:center}
+.co-page .pr-qty{width:88px;min-height:34px;max-width:100%;padding:6px 8px;border:1px solid #cdd9d2;border-radius:5px;background:#fff;color:#184a39;font:inherit;text-align:right;font-variant-numeric:tabular-nums}
+.co-page .pr-qty:focus{outline:2px solid #beded0;outline-offset:1px;border-color:#28785d}
+.co-page .pr-qty:disabled{background:#edf3ef;color:#799086;cursor:not-allowed}
+.co-page .pr-selected,.co-page .pr-selected:hover{background:#f0f8f3}
+.co-page .pr-summary{display:grid;gap:9px;margin-top:10px;border-top:1px solid #e3ebe6;padding-top:10px}
+.co-page .pr-metrics{display:grid;grid-template-columns:minmax(0,.7fr) minmax(0,.8fr) minmax(0,1.4fr);gap:1px;background:#dce6df;border:1px solid #dce6df;border-radius:6px;overflow:hidden;max-width:680px}
+.co-page .pr-metrics>div{background:#edf5ef;padding:8px 11px;min-width:0}
+.co-page .pr-metrics span{display:block;color:#557064;font-size:11px;margin-bottom:3px}
+.co-page .pr-metrics strong{display:block;color:#155841;font-size:17px;font-weight:800;overflow-wrap:anywhere}
+.co-page .pr-confirm{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:9px 10px;background:#edf5ef;border:1px solid #cce2d4;border-radius:6px}
+.co-page .pr-confirm p{margin-top:3px}
+.co-page .pr-recovery{align-items:flex-start;justify-content:flex-start}
+.co-page .pr-inline{margin-bottom:8px;padding:8px 10px}
+.co-page .pr-historytable{min-width:620px}
+.co-page .pr-historytable th,.co-page .pr-historytable td{padding:7px 8px}
+.co-page .pr-historytable summary{font-weight:650;color:#185c48;cursor:pointer}
+.co-page .pr-historyitem{color:#536b60;font-size:12px;margin-top:4px}
+.co-page .pr-history-note{margin-top:9px}
+@media(max-width:760px){.co-page .pr-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.co-page .pr-metrics>div:last-child{grid-column:1/-1}.co-page .pr-confirm{align-items:flex-start;flex-direction:column}}
