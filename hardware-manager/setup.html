@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Annvi Hardware Setup</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f0;font:15px system-ui,sans-serif;color:#173d34}main{max-width:940px;margin:32px auto;padding:0 18px}h1{font-size:26px;margin:0 0 6px}h2{font-size:17px;margin:0 0 12px}p{margin:5px 0 15px;color:#51645e}section{background:white;border:1px solid #d6e0da;border-radius:10px;padding:18px;margin:15px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px}.grid section{margin:0}.status{font-size:20px;font-weight:700;margin:9px 0}.weight{font-size:34px;font-weight:750;letter-spacing:-1px}label{display:block;font-weight:600;margin:12px 0 5px}input,select,textarea{width:100%;border:1px solid #b9cbc1;border-radius:6px;background:#fff;color:#173d34;padding:10px;font:inherit}button{border:1px solid #17614f;background:#17614f;color:white;font:inherit;font-weight:600;border-radius:6px;padding:9px 14px;cursor:pointer;margin:6px 6px 4px 0}button.secondary{background:white;color:#17614f}button:disabled{opacity:.5;cursor:wait}small{color:#51645e}#message{white-space:pre-wrap;color:#17614f;min-height:1.3em}#raw{word-break:break-all;white-space:pre-wrap;font:12px monospace;background:#edf2f0;padding:10px;border-radius:5px}.muted{color:#687c74}.warning{color:#925c16}.row{display:flex;justify-content:space-between;align-items:center;gap:8px}@media(max-width:620px){.grid{grid-template-columns:1fr}main{margin:15px auto}}
+</style>
+<main><header class="row"><div><h1>Annvi Hardware Setup</h1><p>Windows local hardware service</p></div><button class="secondary" id="refresh">Refresh</button></header>
+<div class="grid">
+<section><h2>Scale Bridge</h2><div id="scale-state" class="status">Connecting…</div><div id="weight" class="weight">— g</div><p id="scale-detail"></p><button data-action="start/scale">Start</button><button class="secondary" data-action="stop/scale">Stop</button><button class="secondary" id="reconnect">Reconnect</button></section>
+<section><h2>Print Bridge</h2><div id="print-state" class="status">Connecting…</div><p id="print-detail"></p><button data-action="start/print">Start</button><button class="secondary" data-action="stop/print">Stop</button><small style="display:block;margin-top:10px">Bridge running does not guarantee that paper, printer or spooler is ready. No print is sent automatically.</small></section>
+</div>
+<section><h2>Machine configuration</h2><p>First time: select the connected scale adapter, then save. The adapter is remembered on this PC.</p>
+<label for="com">Scale COM port</label><select id="com"><option value="">Keep saved selection</option></select><small id="saved"></small>
+<label for="printer">Windows printer share</label><input id="printer" value="GodexG500">
+<label for="origins">Allowed ERP website origins</label><textarea id="origins" rows="2" spellcheck="false"></textarea><small>One exact HTTPS origin per line, e.g. https://annvi-orders.vercel.app . Localhost is already allowed.</small><div><button id="save">Save configuration</button></div><div id="message" role="status"></div>
+</section><section><h2>Scale diagnostics</h2><div id="raw">No serial frame received yet.</div><p id="diagnostics"></p><small>Continuous output at 9600 baud, 8N1. If weight is unavailable, check the cable, device mode and selected port. Staff can still type manually in ERP where supported.</small></section>
+<small>HM-V2-01 · Local machine only · Configuration and logs: %LOCALAPPDATA%\AnnviHardware</small>
+</main><script>
+const $=id=>document.getElementById(id); let refreshing=false;
+async function api(url,opts={}){let r=await fetch(url,{cache:"no-store",...opts});let d=await r.json();if(!r.ok||d.ok===false)throw Error(d.message||"Request failed");return d}
+function msg(t){$("message").textContent=t}
+async function refresh(){if(refreshing)return;refreshing=true;try{
+const d=await api("/status"),sc=d.detail.scale,pr=d.detail.print,h=sc.health;
+$("scale-state").textContent=!sc.desired?"Stopped":sc.stopping?"Stopping…":h?.fresh?"Live · "+h.port:h?.state||"Starting / reconnecting";
+$("weight").textContent=h?.fresh?h.weight+" g":"— g";
+$("scale-detail").textContent=h?.lastError|| (h?.fresh?"Fresh scale reading":"Waiting for a valid reading");
+$("print-state").textContent=!pr.desired?"Stopped":pr.stopping?"Stopping…":pr.healthy?"Bridge running":"Starting / reconnecting";
+$("print-detail").textContent=pr.health?.busy?"Print job in progress":pr.health?.printerShare?"Share: "+pr.health.printerShare:"Waiting for bridge";
+$("raw").textContent=h?.lastRaw||"No serial frame received yet.";
+$("diagnostics").textContent=h?.rawAgeMs!=null?"Last received bytes: "+(h.rawAgeMs/1000).toFixed(1)+" seconds ago":"No bytes received";
+const selected=$("com").value;const ports=h?.ports||[];const next=[new Option("Keep saved selection",""),...ports.map(x=>new Option(x.path+(x.manufacturer?" · "+x.manufacturer:""),x.path))];$("com").replaceChildren(...next);if(ports.some(x=>x.path===selected))$("com").value=selected;
+}catch(e){$("scale-state").textContent="Manager unavailable";$("print-state").textContent="Manager unavailable";$("weight").textContent="— g";msg(e.message)}finally{refreshing=false}}
+async function config(){const d=await api("/setup/config");$("saved").textContent=d.config.scale?"Saved adapter: "+d.config.scale.path+" "+(d.config.scale.manufacturer||""):"No adapter selected yet.";$("printer").value=d.config.printerShare;$("origins").value=d.config.allowedOrigins.join("\n")}
+async function action(url){try{let d=await api(url,{method:"POST"});msg(d.message);await refresh()}catch(e){msg(e.message)}}
+document.querySelectorAll("[data-action]").forEach(b=>b.onclick=()=>action("/"+b.dataset.action));$("refresh").onclick=refresh;
+$("reconnect").onclick=async()=>{try{let d=await api("http://localhost:5056/reconnect",{method:"POST"});msg(d.message);await refresh()}catch(e){msg(e.message)}};
+$("save").onclick=async()=>{const b=$("save");b.disabled=true;try{const d=await api("/setup/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:$("com").value,printerShare:$("printer").value.trim(),allowedOrigins:$("origins").value.split(/\r?\n/).map(s=>s.trim().replace(/\/$/,"")).filter(Boolean)})});msg(d.message);$("com").value="";await config();await refresh()}catch(e){msg(e.message)}finally{b.disabled=false}};
+config().catch(e=>msg(e.message));refresh();setInterval(refresh,2000);
+</script></html>
