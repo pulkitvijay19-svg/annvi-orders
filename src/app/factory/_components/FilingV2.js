@@ -358,7 +358,7 @@ function FilingForm({b,ctx,masters,sample,onSample,gate,post,refresh}){
   weight("Return weight",r.received_weight,v=>changeRow(r.id,"received_weight",v),"g",r.postedReturn>0?"Already returned: "+grams(r.postedReturn)+". Only increases will be credited.":""),
   detail("Return quantity",weight("Returned quantity",r.received_qty,v=>changeRow(r.id,"received_qty",v),"pcs"))));
  const issued=box("",box(ui.head+" bg-[#f3f7f4]",e("h2","","↗ Issued")),box(ui.body,
-  readout("Total weight",fmt(ctx.issued_weight),"g",ctx.source==="Reconciled Club Magnet"?"Actual individual weight verified at Filing":ctx.source==="Rework"?"Verified rework handoff":"Automatically from Magnet received weight"),
+  readout("Total weight",fmt(ctx.issued_weight),"g",ctx.source==="Combined Club Magnet"?"Actual combined output from Magnet":ctx.source==="Reconciled Club Magnet"?"Actual individual weight verified at Filing":ctx.source==="Rework"?"Verified rework handoff":"Automatically from Magnet received weight"),
   readout("Pieces issued",count(ctx.issued_pieces),"pcs"),
   field("Issued by",input(d.issued_by,v=>set("issued_by",v))),
   e("div","border-t border-[#dfe7e2] pt-4 flex flex-wrap items-center justify-between gap-2",e("h3","font-bold","Findings issued"),button("+ Add finding",add,"secondary",locked)),
@@ -378,7 +378,7 @@ function FilingForm({b,ctx,masters,sample,onSample,gate,post,refresh}){
   box("",...["Gold","Cadmium"].flatMap(m=>[line("New "+b.kt+" "+m+" stock out",grams(checks.issue[m]/1000)),line("New "+b.kt+" "+m+" stock in",grams(checks.returned[m]/1000))]),
    review.action==="COMPLETE"?box("",line("Issued metal",grams(ctx.issued_weight)+" · "+count(ctx.issued_pieces)+" pcs"),line("Received",grams(d.received_weight)+" · "+count(d.received_pieces)+" pcs"),line("Ghis · pending recovery",grams(d.ghis_weight)),line("Rejected scrap to Gold",grams(n(d.rejected_weight))),line("Filing loss",grams(totals.loss),true),txt(ui.subtle,"Move to Pre Polish.")):null)):null;
  return box("space-y-4",h(BatchHeader,{b,pieces:ctx.issued_pieces,source:ctx.source}),
-  ctx.source==="Reconciled Club Magnet"?txt(ui.calc,"Club reconciled · Actual individual weight and pieces are verified."):ctx.rework_id?txt(ui.notice,"Rework · "+(ctx.rework_from||"Previous process")+" → Filing"):null,
+  ctx.source==="Combined Club Magnet"?txt(ui.calc,"Combined club · one count and weight. Continue as a club until Tag Print."):ctx.source==="Reconciled Club Magnet"?txt(ui.calc,"Club reconciled · Actual individual weight and pieces are verified."):ctx.rework_id?txt(ui.notice,"Rework · "+(ctx.rework_from||"Previous process")+" → Filing"):null,
   box("grid grid-cols-2 gap-2",mini(ctx.kt+" Gold available",grams(stockAt(ctx.stock,"Gold",ctx.kt))),mini(ctx.kt+" Cadmium available",grams(stockAt(ctx.stock,"Cadmium",ctx.kt)))),
   h("fieldset",{disabled:locked,className:ui.card+" grid min-w-0 md:grid-cols-2 md:divide-x md:divide-[#d9e4df]"},issued,received),
   notice?txt(ui.error,notice):null,detail("Order items",itemTable),

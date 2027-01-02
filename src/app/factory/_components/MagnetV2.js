@@ -351,12 +351,12 @@ function ProcessForm({g,sample,gate,post,refresh}){
    box(ui.calc,line("Scrap stock in · "+g.kt+" Gold",grams(delta),true),line("Final casting loss",grams(loss))),
    inputError?txt(ui.error,inputError):null));
  const itemDetails=club?membersTable(base?{...g,members:g.members.map(m=>{const v=base.members.find(x=>String(x.id)===String(m.id));return {...m,pieces:v.good,magnetIssued:v.received,reportedScrap:v.prior_credit}})}:g):box("",txt(ui.subtle,g.order),table(["Item","Sample / Die","Tree qty"],g.members[0]?.items.map(i=>[i.category||"—",(i.sample_unique_id||"—")+" · "+(i.die_no||"—"),i.selected_quantity??"—"])||[]));
- return box("space-y-4",details,h(Rework,{g}),club?txt(ui.notice,"Club Magnet · "+g.members.length+" casting batches. Enter combined output and bad pieces. Actual individual pieces and weights must be reconciled at Filing."):null,
+ return box("space-y-4",details,h(Rework,{g}),club?txt(ui.notice,"Club Magnet · "+g.members.length+" casting batches. Enter combined output and bad pieces. This combined club will continue through Filing, Pre Polish, Final Repair, Stone Setting, Buff, Final QC and Rhodium. Individual pieces are weighed at Tag Print."):null,
    busy?txt(ui.subtle,sample?"Loading sample baseline…":"Verifying starting pieces, weight and previously credited scrap…"):null,
    error?txt(ui.error,error):null,box(ui.card+" grid md:grid-cols-2 md:divide-x md:divide-[#d9e4df]",issued,received),
    detail(club?"Included casting batches":"Item details",itemDetails),
    box("flex flex-wrap justify-between gap-2",link("Back",href("dashboard",sample)),button("Magnet Done · Move to Filing →",reviewDone,"primary",locked)),
-   h(Modal,{review,close:()=>setReview(null),confirm:confirmDone,enabled,sample,busy:post.busy,disabled:locked},review?box("",e("strong","",g.no+" · "+g.kt),line("Pieces received",r.pieces+" pcs"),line("Received weight",grams(r.received)),line("Bad pieces",r.bad+" pcs"),line("New scrap to "+g.kt+" Gold",grams(delta),true),line("Final casting loss",grams(loss)),club?txt(ui.notice,"Combined measurement will be saved once. Individual members remain held for Filing reconciliation."):txt(ui.subtle,"The measured single casting batch will move to Filing.")):null));
+   h(Modal,{review,close:()=>setReview(null),confirm:confirmDone,enabled,sample,busy:post.busy,disabled:locked},review?box("",e("strong","",g.no+" · "+g.kt),line("Pieces received",r.pieces+" pcs"),line("Received weight",grams(r.received)),line("Bad pieces",r.bad+" pcs"),line("New scrap to "+g.kt+" Gold",grams(delta),true),line("Final casting loss",grams(loss)),club?txt(ui.notice,"Combined measurement will be saved once and the same club will move to Filing. Original casting members stay linked."):txt(ui.subtle,"The measured single casting batch will move to Filing.")):null));
 }
 function Process({groups,sample,refresh,busy,error,epoch,gate,post}){
  const [active,setActive]=useState(""),initialized=useRef(false);

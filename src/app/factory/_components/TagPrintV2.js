@@ -163,7 +163,7 @@ function tpPayload(b,ctx,a,payload){
  if(a==="PREPARE"){
   if(p||n(payload.piece_no)!==n(ctx.next_piece_no))throw Error("Piece sequence changed; refresh.");
   const failure=validate(ctx,payload);if(failure)throw Error(failure);
-  return {p_batch_id:b.id,p_action:a,p_payload:{handoff_key:ctx.handoff_key,snapshot_key:ctx.snapshot_key,piece_no:n(ctx.next_piece_no),brand:payload.brand.trim(),karat:payload.karat,category:payload.category,gross_weight:String(payload.gross_weight),less_weight:String(payload.less_weight),stone_charges:String(payload.stone_charges)}};
+  return {p_batch_id:b.id,p_action:a,p_payload:{handoff_key:ctx.handoff_key,snapshot_key:ctx.snapshot_key,piece_no:n(ctx.next_piece_no),brand:payload.brand.trim(),karat:payload.karat,category:payload.category,...(ctx.production_club?{club_source_choice:payload.club_source_choice}:{}),gross_weight:String(payload.gross_weight),less_weight:String(payload.less_weight),stone_charges:String(payload.stone_charges)}};
  }
  if(!["CONFIRM","RETRY_PRINT","VOID_PENDING"].includes(a)||!p||p.reservation_id!==payload.reservation_id||p.tag_id!==payload.tag_id)throw Error("Pending QR changed. Refresh.");
  const base={handoff_key:ctx.handoff_key,snapshot_key:ctx.snapshot_key,reservation_id:p.reservation_id,tag_id:p.tag_id};
@@ -256,12 +256,19 @@ function QR({value,size=87}){
  ...Array.from({length:29*29},(_,i)=>{const r=Math.floor(i/29)-4,c=i%29-4;return h("span",{key:i,style:{backgroundColor:(r>=0&&r<21&&c>=0&&c<21&&m[r][c])?"#000":"#fff"}})}));
 }
 const fromLabel=p=>({brand:p.brand,karat:p.karat,gross_weight:String(p.gw),less_weight:String(p.lw),stone_charges:String(p.sc),category:p.category||""});
-const blank=ctx=>({brand:"Annvi Gold",karat:ctx.kt,category:ctx.category_options.length===1?ctx.category_options[0]:"",gross_weight:"",less_weight:"0.000",stone_charges:"0"});
+const blank=ctx=>({brand:"Annvi Gold",karat:ctx.kt,club_source_choice:"",category:ctx.category_options.length===1?ctx.category_options[0]:"",gross_weight:"",less_weight:"0.000",stone_charges:"0"});
 function net(d){return isWt(d.gross_weight)&&isWt(d.less_weight)&&mg(d.less_weight)<=mg(d.gross_weight)?(mg(d.gross_weight)-mg(d.less_weight))/1000:null}
 function validate(ctx,d){
  if(!String(d.brand||"").trim()||String(d.brand).trim().length>80)return "Enter a valid brand.";
  if(!KTS.includes(d.karat))return "Select karat.";
  if(!ctx.category_options.includes(d.category))return "Select the actual jewellery category.";
+ if(ctx.production_club){
+  if(d.karat!==ctx.kt)return "Use the club karat.";
+  if(!d.club_source_choice)return "Select the source line, or Unknown if the actual source cannot be identified.";
+  if(d.club_source_choice!=="UNKNOWN"&&!ctx.club_sources?.some(x=>x.id===d.club_source_choice&&x.category===d.category))return "Select a verified source line and category.";
+  const src=ctx.club_sources?.find(x=>x.id===d.club_source_choice);
+  if(src&&ctx.confirmed_tags.filter(p=>p.club_source_item_id===src.id).length>=n(src.planned_qty))return "Source planned count reached; check the physical piece.";
+ }
  if(!isWt(d.gross_weight)||n(d.gross_weight)<=0||n(d.gross_weight)>=1e9)return "Enter positive gross weight (up to 0.001 g).";
  if(!isWt(d.less_weight)||n(d.less_weight)>n(d.gross_weight))return "Less weight cannot exceed gross weight.";
  if(!isMoney(d.stone_charges))return "Enter valid stone charges (0 if none, up to 2 decimals).";
@@ -332,6 +339,8 @@ function checkContext(c,b){
   !isQty(c.confirmed_count)||n(c.confirmed_count)>=n(c.expected_pieces)||n(c.next_piece_no)!==n(c.confirmed_count)+1||
   !Array.isArray(c.confirmed_tags)||c.confirmed_tags.length!==n(c.confirmed_count)||!Array.isArray(c.category_options)||!c.category_options.length)
   throw new Error("Verified Tag Print handoff is incomplete. Refresh or request supervisor review.");
+ if(c.production_club&&(!Array.isArray(c.club_sources)||!c.club_sources.length))
+  throw new Error("Club source items unavailable. Refresh before printing.");
  const p=c.pending_reservation;
  if(p&&(!p.reservation_id||!/^AG[0-9A-F]{12}$/.test(p.tag_id)||p.label_payload?.qr!==p.tag_id||n(p.piece_no)!==n(c.next_piece_no)))
   throw new Error("Pending tag data is inconsistent. Do not print; request review.");
@@ -400,9 +409,26 @@ function Pieces({b,ctx,category}){
      e("span","shrink-0 text-[10px] "+(p||picked?"font-bold text-[#17634e]":"text-[#64727b]"),p?"✓ Printed":picked?(ctx.pending_reservation?"Verify tag":"Selected"):"Pending"));
    })));
 }
+function ClubSourceTable({ctx}){
+ if(!ctx.production_club)return null;
+ const tags=ctx.confirmed_tags||[],sources=ctx.club_sources||[];
+ const sum=(rows,k)=>rows.reduce((a,p)=>a+n(p[k]),0);
+ const lineRows=sources.map(src=>{
+  const actual=tags.filter(p=>p.club_source_item_id===src.id);
+  return [src.batch_no,src.party||"—",src.order_no||"—",src.category,src.design_no||src.die_no||"—",count(src.planned_qty),count(actual.length),grams(sum(actual,"gross_weight")),grams(sum(actual,"net_weight"))];
+ });
+ const unknown=tags.filter(p=>!p.club_source_item_id);
+ if(unknown.length)lineRows.push(["Unidentified","—","—","Actual category on tag","—","—",count(unknown.length),grams(sum(unknown,"gross_weight")),grams(sum(unknown,"net_weight"))]);
+ return detail("Club source groups · actual tagged pieces",
+  txt(ui.notice,"Planned quantities are references only. Select the identifiable source of each physical piece, or Unknown. Actual gross and net weights come only from confirmed individual tags; no estimated per-party allocation."),
+  table(["Original casting batch","Party","Order","Category","Design / die","Planned pcs","Actual tags","Gross","Net"],lineRows));
+}
 function ConfirmedTable({ctx}){
  return detail("Printed tags · "+count(ctx.confirmed_count),
-  table(["Tag ID","Category","KT","Gross","Less","Net","Stone charges","Status"],ctx.confirmed_tags.map(p=>[p.tag_id,p.category,p.karat,grams(p.gross_weight),grams(p.less_weight),grams(p.net_weight),money(p.stone_charges),"IN_STOCK"])),
+  table(["Tag ID",...(ctx.production_club?["Source batch / order"]:[]),"Category","KT","Gross","Less","Net","Stone charges","Status"],ctx.confirmed_tags.map(p=>{
+   const src=ctx.club_sources?.find(x=>x.id===p.club_source_item_id);
+   return [p.tag_id,...(ctx.production_club?[src?src.batch_no+" · "+src.order_no:"Unidentified"]:[]),p.category,p.karat,grams(p.gross_weight),grams(p.less_weight),grams(p.net_weight),money(p.stone_charges),"IN_STOCK"];
+  })),
   box(ui.calc,line("Total gross",grams(ctx.gross_weight)),line("Total less",grams(ctx.less_weight)),line("Total net",grams(ctx.net_weight),true),line("Stone charges",money(ctx.stone_charges))));
 }
 function TagForm({b,ctx,sample,scale,onSample,sampleTag,gate,post,refresh}){
@@ -429,9 +455,16 @@ function TagForm({b,ctx,sample,scale,onSample,sampleTag,gate,post,refresh}){
   }catch(x){setNotice(err(x))}
  };
  const tag=p?.tag_id||(sample?sampleTag:null),reviewForm=review&&["PREPARE","PRINT_SUCCESS"].includes(review.action)?review.payload:form;
+ const source=ctx.club_sources?.find(x=>x.id===d.club_source_choice);
+ const pendingSource=ctx.club_sources?.find(x=>x.id===p?.club_source_item_id);
+ const sourceOptions=(ctx.club_sources||[]).map(x=>({value:x.id,label:x.batch_no+" · "+(x.party||"—")+" · "+(x.design_no||x.category)+" · "+x.order_no+" ("+ctx.confirmed_tags.filter(t=>t.club_source_item_id===x.id).length+"/"+x.planned_qty+")"}));
  const inputs=box(ui.body,
-  ctx.category_options.length>1?field("Category",select(d.category,v=>set("category",v),opts(ctx.category_options),"Select category")):null,
-  box("grid grid-cols-2 gap-3",field("Brand",input(d.brand,v=>set("brand",v),{maxLength:80})),field("Karat",select(d.karat,v=>set("karat",v),opts(KTS)))),
+  ctx.production_club?field("Actual source · original casting / design",select(d.club_source_choice,v=>{
+   const selected=ctx.club_sources.find(x=>x.id===v);
+   setD(old=>({...old,club_source_choice:v,category:selected?selected.category:(ctx.category_options.length===1?ctx.category_options[0]:"")}));
+  },[...sourceOptions,{value:"UNKNOWN",label:"Unknown / not physically identifiable"}],"Select actual source")):null,
+  ctx.category_options.length>1?field("Category",select(d.category,v=>set("category",v),opts(ctx.category_options),"Select category",!!source)):null,
+  box("grid grid-cols-2 gap-3",field("Brand",input(d.brand,v=>set("brand",v),{maxLength:80})),field("Karat",select(d.karat,v=>set("karat",v),opts(KTS),null,!!ctx.production_club))),
   box("flex items-end gap-2",box("min-w-0 flex-1",weight("Gross weight",d.gross_weight,v=>set("gross_weight",v))),button("Use Scale",()=>set("gross_weight",fmt(scale.weight)),"primary",!readyScale,{className:ui.primary+" min-h-12 shrink-0 whitespace-nowrap"})),
   box("grid grid-cols-2 gap-3",weight("Less weight",d.less_weight,v=>set("less_weight",v)),
    field("Stone charges",box("relative",input(d.stone_charges,v=>set("stone_charges",v),{type:"number",min:0,step:".01",inputMode:"decimal",className:ui.input+" pr-10"}),e("span","pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-[#526466]","₹")))),
@@ -442,6 +475,7 @@ function TagForm({b,ctx,sample,scale,onSample,sampleTag,gate,post,refresh}){
  const reconcile=p?box(ui.body,
   txt(ui.notice,"Check the printed QR before creating finished stock. Do not retry while the printer is still processing."),
   box("rounded-lg border border-[#dce3e5] bg-[#f4f6f5] p-3",txt(ui.subtle,"Tag ID / QR value"),e("strong","block break-all",p.tag_id)),
+  ctx.production_club?line("Source",pendingSource?pendingSource.batch_no+" · "+pendingSource.party+" · "+pendingSource.order_no:"Unidentified"):null,
   h(LabelPreview,{tag:p.tag_id,d:form,sample}),
   line("Gross",grams(form.gross_weight)),line("Net",grams(net(form))),line("Print attempts",count(p.print_attempts)),
   check("I checked the exact QR label and it printed correctly.",checked,setChecked,blocked),
@@ -452,7 +486,7 @@ function TagForm({b,ctx,sample,scale,onSample,sampleTag,gate,post,refresh}){
     box("flex flex-wrap gap-2",button("Retry same QR",()=>pendingAction("RETRY_PRINT"),"secondary",blocked||!noLabel||!reason.trim()),
      button("Void pending QR",()=>pendingAction("VOID_PENDING"),"danger",blocked||!noLabel||!reason.trim()))))):null;
  return box("space-y-4",h(BatchHeader,{b,ctx}),ctx.rework_id?txt(ui.notice,"Tag Print rework · verified batch"):null,h(Progress,{ctx}),
-  h(ScaleCard,{s:scale,sample}),
+  h(ClubSourceTable,{ctx}),h(ScaleCard,{s:scale,sample}),
   box("grid items-start gap-4 min-[1001px]:grid-cols-[minmax(250px,.7fr)_minmax(0,1.3fr)]",
    h(Pieces,{b,ctx,category:form.category}),
    box(ui.card,e("div",ui.head,box("min-w-0",e("h2","text-lg","Piece "+count(ctx.next_piece_no)+(form.category?" · "+form.category:"")),txt("mt-1 text-xs font-normal text-[#526466]",b.batch_no+" · "+ctx.kt)),e("span",ui.badge,p?"Verify tag":"Pending")),h("fieldset",{disabled:locked,className:"min-w-0"},p?reconcile:inputs))),
